@@ -1,0 +1,7 @@
+site_name: peprs
+nav:
+  - 🚀 Getting started: README.md
+  - ⚙️ Installation: installation.md
+  - Reference:
+    - 📜 How to cite: /citations/
+    - 📝 Changelog: changelog.md
