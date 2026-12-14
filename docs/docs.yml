@@ -2,6 +2,18 @@ site_name: peprs
 nav:
   - 🚀 Getting started: README.md
   - ⚙️ Installation: installation.md
+  - 🧭 How-to guides:
+    - Load a project: howto-load.md
+    - Use amendments: howto-amendments.md
+    - Convert a project: howto-convert.md
+    - Add samples: howto-add-samples.md
+    - Edit the project config: howto-edit-config.md
+    - Write an eido schema: howto-write-schema.md
+    - Validate with an eido schema: howto-validate-schema.md
+    - Validate with Pydantic: howto-validate-pydantic.md
+    - Use peprs in Snakemake: howto-snakemake.md
+    - Use PEPHub and private projects: howto-pephub.md
   - Reference:
+    - 🦀 Rust API (docs.rs): https://docs.rs/peprs
     - 📜 How to cite: /citations/
     - 📝 Changelog: changelog.md

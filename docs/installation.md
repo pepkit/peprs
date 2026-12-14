@@ -7,7 +7,7 @@
 | [Python](#python) | `uv pip install peprs` |
 | [Rust](#rust) | `cargo add peprs` |
 | [Command line](#command-line-tool) | `uv pip install peprs`, a prebuilt binary, or `cargo install peprs-cli` |
-| [JavaScript / WebAssembly](#javascript--webassembly) | `npm install @databio/peprs` |
+| [JavaScript / WebAssembly](#webassembly) | `npm install @databio/peprs` |
 
 ## Python
 
@@ -125,7 +125,7 @@ Check that it works:
 peprs --help
 ```
 
-## JavaScript / WebAssembly
+## WebAssembly
 
 The WebAssembly build is on [npm](https://www.npmjs.com/package/@databio/peprs):
 

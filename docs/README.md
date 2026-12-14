@@ -40,7 +40,7 @@ Install the Python package (it also installs the `peprs` command):
 uv pip install peprs
 ```
 
-Full installation guide - **[⚙️ Installation guide](/peprs/installation.md)**
+Full installation guide - **[⚙️ Installation guide](/peprs/installation/)**
 
 
 ## 🐍 Quick start
@@ -57,6 +57,8 @@ print(project.to_polars())
 3. **Load.** `peprs.Project` takes a local `project_config.yaml` or a [PEPHub](https://pephub.databio.org) registry path.
 4. **Use.** Your samples are now a DataFrame. To use `peprs` from Rust, the command line, or JavaScript, see the [installation guide](/peprs/installation/).
 
+Next, the **[🧭 how-to guides](/peprs/howto-load/)** show how to load, convert, edit, and validate projects, and how to use `peprs` in Snakemake.
+
 
 ## Modules
 
@@ -64,7 +66,7 @@ print(project.to_polars())
 
 - **[peprs-core](https://github.com/pepkit/peprs/tree/main/peprs-core)**: the core library implementing the PEP specification. Create PEP objects and manipulate them.
 - **[peprs-eido](https://github.com/pepkit/peprs/tree/main/peprs-eido)**: schema-based validation of PEPs against JSON schemas, with [eido](/eido/)-specific extensions (imports, tangible file checks).
-- **[peprs-cli](https://github.com/pepkit/peprs/tree/main/peprs-cli)**: a command-line interface with `inspect`, `validate`, and `convert` subcommands.
+- **[peprs-cli](https://github.com/pepkit/peprs/tree/main/peprs-cli)**: a command-line interface with `inspect`, `validate`, `convert`, and `client` (PEPHub) subcommands.
 - **[peprs-py](https://github.com/pepkit/peprs/tree/main/peprs-py)**: Python bindings, exposing the `Project` class with Polars and Pandas DataFrame interoperability.
 - **[peprs-wasm](https://github.com/pepkit/peprs/tree/main/peprs-wasm)**: WebAssembly bindings.
 - **[pephub-client](https://github.com/pepkit/peprs/tree/main/pephub-client)**: a client for [PEPHub](https://pephub.databio.org) (work in progress).

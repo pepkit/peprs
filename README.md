@@ -154,6 +154,8 @@ except Exception as e:
     print(f"{e}")
 ```
 
+For more, see the **[🧭 how-to guides](https://pep.databio.org/peprs/howto-load/)**: loading, converting, editing, and validating projects in Python, Rust, JavaScript, and the CLI, and using `peprs` in Snakemake.
+
 ## 🔧 Environment Variables
 
 | Variable | Default | Description |
@@ -220,6 +222,17 @@ Comparison of **peppy** (pure Python) vs **peprs** (Rust bindings). Averaged ove
 | peppy | 0.004 | 0.006 | 0.017 | 0.070 | 0.166 | 0.685 | 1.380 | 6.928 | 14.208 | 84.452 |
 | peprs | 0.012 | 0.001 | 0.002 | 0.008 | 0.008 | 0.038 | 0.079 | 0.423 | 0.794 | 4.339 |
 | **speedup** | **0.4x** | **9x** | **10x** | **9x** | **20x** | **18x** | **17x** | **16x** | **18x** | **19x** |
+
+
+## 🧪 Documentation testing
+
+Preview the docs locally (config: `mkdocs.yml`):
+
+```bash
+uvx zensical serve
+```
+
+Open http://127.0.0.1:8000/peprs/. Links to other pep.databio.org sites (`/spec/`, `/eido/`) don't work locally.
 
 
 ## 🚀 Afterword
