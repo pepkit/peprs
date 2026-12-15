@@ -54,3 +54,4 @@ jobs:
         with:
           executable-name: peprs
           target: ${{ matrix.platform.target }}
+          changes-file: docs/changelog.md
