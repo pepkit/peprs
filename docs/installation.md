@@ -86,7 +86,7 @@ pip install peprs
 
 ### Prebuilt binary
 
-Binaries are published on [GitHub Releases](https://github.com/pepkit/peprs/releases/latest) for Linux (x86_64, arm64), macOS (x86_64, arm64), Windows (x86_64), and FreeBSD (x86_64).
+Binaries are published on [GitHub Releases](https://github.com/pepkit/peprs/releases/latest) for Linux (x86_64, arm64), macOS (x86_64, arm64), and Windows (x86_64).
 
 With [`ubi`](https://github.com/houseabsolute/ubi), which picks the right archive for your platform and needs no Rust:
 
