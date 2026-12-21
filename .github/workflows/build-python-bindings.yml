@@ -114,12 +114,13 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           path: ./peprs-py/dist
+          merge-multiple: true
       - name: List contents
         run: |
           echo "Contents of dist/"
           ls -l ./peprs-py/dist/
       - name: Publish to PyPI
-        uses: PyO3/maturin-action@v1
+        uses: pypa/gh-action-pypi-publish@release/v1
         with:
-          command: upload
-          args: --non-interactive --skip-existing ./peprs-py/dist/wheels-*/*
+          packages-dir: peprs-py/dist
+          skip-existing: true
