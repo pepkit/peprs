@@ -539,7 +539,7 @@ impl Project {
             .config
             .as_ref()
             .and_then(|c| c.raw.as_ref())
-            .and_then(|raw| raw.get("project_modifiers"))
+            .and_then(|raw| raw.get(consts::PROJECT_MODIFIERS_KEY))
             .and_then(|pm| pm.get("amend"))
             .and_then(|amend| amend.as_object())
             .map(|obj| obj.keys().cloned().collect())

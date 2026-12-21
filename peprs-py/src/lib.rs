@@ -31,7 +31,24 @@ fn peprs(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PySample>()?;
     m.add_class::<PyConfig>()?;
     m.add_function(wrap_pyfunction!(_cli_main, m)?)?;
+    register_const_keys(m)?;
     eido::register_eido_module(m)?;
+    Ok(())
+}
+
+/// Expose the canonical PEP config keys from `peprs_core::consts` on the module
+/// so `peprs.const` can re-export them (single source of truth for key names).
+fn register_const_keys(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    use peprs_core::consts;
+    m.add("PEP_VERSION_KEY", consts::PEP_VERSION_KEY)?;
+    m.add("NAME_KEY", consts::NAME_KEY)?;
+    m.add("DESCRIPTION_KEY", consts::DESCRIPTION_KEY)?;
+    m.add("SAMPLE_TABLE_KEY", consts::SAMPLE_TABLE_KEY)?;
+    m.add("SUBSAMPLE_TABLE_KEY", consts::SUBSAMPLE_TABLE_KEY)?;
+    m.add("SAMPLE_TABLE_INDEX_KEY", consts::SAMPLE_TABLE_INDEX_KEY)?;
+    m.add("SUBSAMPLE_TABLE_INDEX_KEY", consts::SUBSAMPLE_TABLE_INDEX_KEY)?;
+    m.add("SAMPLE_MODIFIERS_KEY", consts::SAMPLE_MODIFIERS_KEY)?;
+    m.add("PROJECT_MODIFIERS_KEY", consts::PROJECT_MODIFIERS_KEY)?;
     Ok(())
 }
 
