@@ -16,8 +16,8 @@ use crate::sample::{Sample, SamplesIter};
 #[cfg(feature = "zip")]
 use crate::utils::write_raw_zip_parts;
 use crate::utils::{
-    build_derive_template_expr, extract_template_columns, resolve_csv_to_dataframe,
-    resolve_yaml_to_dataframe, write_raw_folder_parts,
+    build_derive_template_expr, extract_template_columns, present_string_overwrite,
+    resolve_csv_to_dataframe, resolve_yaml_to_dataframe, write_raw_folder_parts,
 };
 #[cfg(feature = "wdl")]
 use crate::wdl::WdlInputParsingOptions;
@@ -155,10 +155,7 @@ impl ProjectBuilder {
                     .sample_table_index
                     .unwrap_or_else(|| DEFAULT_SAMPLE_TABLE_INDEX.to_string());
 
-                let df = resolve_csv_to_dataframe(&csv)?
-                    .lazy()
-                    .with_column(col(final_index.clone()).cast(DataType::String))
-                    .collect()?;
+                let df = resolve_csv_to_dataframe(&csv, std::slice::from_ref(&final_index))?;
 
                 Self {
                     source: ProjectSource::DataFrame(df),
@@ -825,17 +822,32 @@ impl Project {
     where
         P: AsRef<Path>,
     {
+        let sample_index = config
+            .sample_table_index
+            .clone()
+            .unwrap_or_else(|| DEFAULT_SAMPLE_TABLE_INDEX.to_string());
+        let subsample_indexes = config
+            .subsample_table_index
+            .clone()
+            .unwrap_or_else(|| vec![DEFAULT_SUBSAMPLE_TABLE_INDEX.to_string()]);
+
         let samples_df_raw = match &config.sample_table {
             Some(sample_table) => {
                 let sample_table_path = config_dir.as_ref().join(sample_table);
+                let overwrite =
+                    present_string_overwrite(&sample_table_path, std::slice::from_ref(&sample_index))?;
                 LazyCsvReader::new(PlPath::new(sample_table_path.to_str().unwrap()))
                     .with_has_header(true)
                     .with_infer_schema_length(Some(10_000))
+                    .with_dtype_overwrite(overwrite)
                     .finish()?
                     .collect()?
             }
             None => DataFrame::empty(),
         };
+
+        let mut subsample_string_cols = vec![sample_index.clone()];
+        subsample_string_cols.extend(subsample_indexes.iter().cloned());
 
         let subsamples_df: Option<Vec<DataFrame>> = match &config.subsample_table {
             Some(subsample_table) => {
@@ -845,17 +857,18 @@ impl Project {
                         sub_vector.iter().map(|s| s.as_str()).collect()
                     }
                 };
-                let dfs = paths
-                    .into_iter()
-                    .map(|sub| {
-                        let sub_path = config_dir.as_ref().join(sub);
-                        LazyCsvReader::new(PlPath::new(sub_path.to_str().unwrap()))
-                            .with_has_header(true)
-                            .with_infer_schema_length(Some(10_000))
-                            .finish()
-                            .and_then(|lf| lf.collect())
-                    })
-                    .collect::<Result<Vec<_>, _>>()?;
+                let mut dfs = Vec::with_capacity(paths.len());
+                for sub in paths {
+                    let sub_path = config_dir.as_ref().join(sub);
+                    let overwrite = present_string_overwrite(&sub_path, &subsample_string_cols)?;
+                    let df = LazyCsvReader::new(PlPath::new(sub_path.to_str().unwrap()))
+                        .with_has_header(true)
+                        .with_infer_schema_length(Some(10_000))
+                        .with_dtype_overwrite(overwrite)
+                        .finish()?
+                        .collect()?;
+                    dfs.push(df);
+                }
                 Some(dfs)
             }
             None => None,
@@ -1858,5 +1871,72 @@ mod tests {
     fn test_from_sample_yaml_nonexistent() {
         let result = Project::from_sample_yaml("nonexistent.yaml").build();
         assert!(result.is_err());
+    }
+
+    #[rstest]
+    fn numeric_sample_names_from_csv_are_strings() {
+        let path = "/tmp/peprs_numeric_sample_names.csv";
+        std::fs::write(path, "sample_name,file\n1,a.fq\n2,b.fq\n001,c.fq\n").unwrap();
+
+        let proj = Project::from_csv(path).unwrap().build().unwrap();
+        std::fs::remove_file(path).ok();
+
+        assert_eq!(
+            proj.samples.column("sample_name").unwrap().dtype(),
+            &DataType::String
+        );
+
+        let sample = proj.get_sample("1").unwrap();
+        assert!(sample.is_some());
+
+        let names: Vec<String> = proj
+            .samples
+            .column("sample_name")
+            .unwrap()
+            .str()
+            .unwrap()
+            .iter()
+            .flatten()
+            .map(|s| s.to_string())
+            .collect();
+        assert_eq!(names, vec!["1", "2", "001"]);
+    }
+
+    #[rstest]
+    fn numeric_sample_names_merge_subsamples() {
+        let dir = "/tmp/peprs_numeric_subsample";
+        std::fs::create_dir_all(dir).unwrap();
+        std::fs::write(
+            format!("{dir}/project_config.yaml"),
+            "pep_version: \"2.0.0\"\nsample_table: sample_table.csv\nsubsample_table: subsample_table.csv\n",
+        )
+        .unwrap();
+        std::fs::write(
+            format!("{dir}/sample_table.csv"),
+            "sample_name,protocol\n1,anySampleType\n2,anySampleType\n",
+        )
+        .unwrap();
+        std::fs::write(
+            format!("{dir}/subsample_table.csv"),
+            "sample_name,subsample_name,file\n1,sub_a,a1.txt\n1,sub_b,b1.txt\n2,sub_a,a2.txt\n",
+        )
+        .unwrap();
+
+        let proj = Project::from_config(format!("{dir}/project_config.yaml"))
+            .build()
+            .unwrap();
+        std::fs::remove_dir_all(dir).ok();
+
+        assert_eq!(
+            proj.samples.column("sample_name").unwrap().dtype(),
+            &DataType::String
+        );
+
+        let sample = proj.get_sample("1").unwrap();
+        assert!(sample.is_some());
+
+        let file_col = proj.samples.column("file").unwrap();
+        assert!(matches!(file_col.dtype(), DataType::List(_)));
+        assert!(file_col.get(0).unwrap() != AnyValue::Null);
     }
 }

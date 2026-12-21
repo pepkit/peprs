@@ -132,12 +132,51 @@ pub fn resolve_yaml_to_dataframe(path: &Path) -> Result<DataFrame, Error> {
     Ok(df)
 }
 
+/// Build a CSV dtype-overwrite schema forcing `cols` to `String`.
+/// Names absent from the file are ignored. Returns `None` if `cols` is empty.
+pub fn string_index_schema(cols: &[String]) -> Option<SchemaRef> {
+    if cols.is_empty() {
+        return None;
+    }
+    let mut schema = Schema::default();
+    for c in cols {
+        schema.with_column(PlSmallStr::from_str(c), DataType::String);
+    }
+    Some(Arc::new(schema))
+}
+
+/// Build a dtype-overwrite schema for the CSV at `path`, forcing to `String`
+/// only those of `wanted` columns actually present in the file.
+///
+/// Pruning to present columns is required on polars 0.51: its CSV
+/// `schema_overwrite` falls back to applying overrides *by position* whenever the
+/// override length equals the header length, which would rename columns not
+/// matched by name. Keeping every override entry name-matched avoids that.
+pub fn present_string_overwrite(path: &Path, wanted: &[String]) -> Result<Option<SchemaRef>, Error> {
+    if wanted.is_empty() {
+        return Ok(None);
+    }
+    let mut lf = LazyCsvReader::new(PlPath::new(path.to_str().unwrap()))
+        .with_has_header(true)
+        .with_infer_schema_length(Some(1))
+        .finish()?;
+    let schema = lf.collect_schema()?;
+    let present: Vec<String> = wanted
+        .iter()
+        .filter(|c| schema.contains(c.as_str()))
+        .cloned()
+        .collect();
+    Ok(string_index_schema(&present))
+}
+
 /// Resolve a CSV path: try local file first, then fetch as URL via ureq.
-pub fn resolve_csv_to_dataframe(path: &Path) -> Result<DataFrame, Error> {
+pub fn resolve_csv_to_dataframe(path: &Path, string_cols: &[String]) -> Result<DataFrame, Error> {
     if path.exists() {
+        let overwrite = present_string_overwrite(path, string_cols)?;
         let df = LazyCsvReader::new(PlPath::new(path.to_str().unwrap()))
             .with_has_header(true)
             .with_infer_schema_length(Some(10_000))
+            .with_dtype_overwrite(overwrite)
             .finish()?
             .collect()?;
         return Ok(df);
@@ -145,6 +184,7 @@ pub fn resolve_csv_to_dataframe(path: &Path) -> Result<DataFrame, Error> {
 
     #[cfg(feature = "native")]
     {
+        let overwrite = string_index_schema(string_cols);
         let url = path
             .to_str()
             .ok_or_else(|| Error::config("Invalid UTF-8 in CSV path"))?;
@@ -161,6 +201,7 @@ pub fn resolve_csv_to_dataframe(path: &Path) -> Result<DataFrame, Error> {
         let df = CsvReadOptions::default()
             .with_has_header(true)
             .with_infer_schema_length(Some(10_000))
+            .with_schema_overwrite(overwrite)
             .into_reader_with_file_handle(cursor)
             .finish()?;
 

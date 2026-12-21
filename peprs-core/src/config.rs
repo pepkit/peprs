@@ -1,3 +1,7 @@
+use crate::consts::{
+    DEFAULT_PEP_VERSION, DESCRIPTION_KEY, NAME_KEY, PEP_VERSION_KEY, SAMPLE_TABLE_KEY,
+    SUBSAMPLE_TABLE_KEY,
+};
 use crate::error::Result;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
@@ -20,8 +24,6 @@ where
         SubsampleTableIndex::Multiple(v) => v,
     }))
 }
-
-use crate::consts::DEFAULT_PEP_VERSION;
 
 ///
 /// Top-level PEP project configuration parsed from a YAML file.
@@ -229,15 +231,15 @@ impl ProjectConfig {
     ) -> Option<Value> {
         if let Some(raw) = &self.raw {
             let mut config = raw.clone();
-            config["name"] = Value::String(self.name.clone().unwrap_or_default());
-            config["description"] = Value::String(self.description.clone().unwrap_or_default());
-            config["pep_version"] = Value::String(self.pep_version.clone());
+            config[NAME_KEY] = Value::String(self.name.clone().unwrap_or_default());
+            config[DESCRIPTION_KEY] = Value::String(self.description.clone().unwrap_or_default());
+            config[PEP_VERSION_KEY] = Value::String(self.pep_version.clone());
 
             if let Some(val) = sample_table {
-                config["sample_table"] = Value::String(val.to_string());
+                config[SAMPLE_TABLE_KEY] = Value::String(val.to_string());
             }
             if let Some(val) = subsample_table {
-                config["subsample_table"] = serde_json::json!(val);
+                config[SUBSAMPLE_TABLE_KEY] = serde_json::json!(val);
             }
 
             return Some(config);
