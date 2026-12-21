@@ -812,6 +812,23 @@ impl PyProject {
     }
 
     ///
+    /// Deactivate all amendments, reloading the base project from its config.
+    ///
+    /// Reverts the project to its original, unamended state. If no amendment is
+    /// active, this simply reloads the base project.
+    ///
+    /// # Errors
+    ///
+    /// Raises `RuntimeError` if the project was not loaded from a config file.
+    ///
+    pub fn deactivate_amendments(&mut self) -> PyResult<()> {
+        self.inner
+            .deactivate_amendments()
+            .map_err(|e| PyRuntimeError::new_err(e.to_string()))?;
+        Ok(())
+    }
+
+    ///
     /// Returns a boolean value if project sample table is the same.
     /// This function DOES NOT check if configs are the same
     ///

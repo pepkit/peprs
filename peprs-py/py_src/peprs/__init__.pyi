@@ -298,6 +298,16 @@ class Project:
         """
         ...
 
+    def deactivate_amendments(self) -> None:
+        """Deactivate all amendments, reloading the base project from its config.
+
+        Reverts the project to its original, unamended state. If no amendment is
+        active, this simply reloads the base project.
+
+        :raises RuntimeError: if the project was not loaded from a config file
+        """
+        ...
+
     def reprocess(self) -> None:
         """Re-run sample processing from the current in-memory config and tables.
 

@@ -578,6 +578,25 @@ impl Project {
         Ok(())
     }
 
+    /// Deactivate all amendments, reloading the base project from its config file.
+    ///
+    /// Reverts the project to its original, unamended state by reloading from the
+    /// config file with no amendments applied. If no amendment is active this is a
+    /// harmless no-op that simply reloads the base project.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::Config`] if the project was not loaded from a config file.
+    ///
+    pub fn deactivate_amendments(&mut self) -> Result<(), Error> {
+        let path = self.config_path.clone().ok_or_else(|| {
+            Error::config("Amendments can only be deactivated for PEPs loaded from a config file.")
+        })?;
+
+        *self = Project::from_config(&path).build()?;
+        Ok(())
+    }
+
     ///
     /// Write processed samples to a JSON file.
     ///
@@ -1885,6 +1904,14 @@ mod tests {
         proj.activate_amendments(&["newLib2".to_string()]).unwrap();
         assert_eq!(protocol(&proj), vec!["EFGH"; 4]);
 
+        // deactivating reverts to the base (unamended) state
+        proj.deactivate_amendments().unwrap();
+        assert_eq!(protocol(&proj), vec!["RRBS"; 4]);
+        // amendments remain discoverable after deactivation
+        let mut names = proj.list_amendments().unwrap();
+        names.sort();
+        assert_eq!(names, vec!["newLib".to_string(), "newLib2".to_string()]);
+
         // a PEP without amendments returns a clear error instead of a silent no-op
         let mut plain = Project::from_config(basic_pep).build().unwrap();
         assert!(plain.list_amendments().is_err());
@@ -1893,6 +1920,8 @@ mod tests {
                 .activate_amendments(&["whatever".to_string()])
                 .is_err()
         );
+        // deactivating a PEP without amendments is a harmless reload, not an error
+        assert!(plain.deactivate_amendments().is_ok());
     }
 
     #[rstest]
