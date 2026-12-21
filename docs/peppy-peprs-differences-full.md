@@ -1,0 +1,43 @@
+# peppy vs peprs: all differences
+
+Tested with peppy 0.40.8 and peprs 0.3.0. "Doc" marks whether the difference is in [`migrate-from-peppy.md`](migrate-from-peppy.md).
+
+| # | Difference | peppy | peprs | Doc |
+|---|---|---|---|---|
+| 1 | Sample table storage | pandas | Polars (`to_polars()`) | ✅ |
+| 2 | `sample_table` | main API | deprecated. Needs pandas; use `to_pandas()` | ✅ |
+| 3 | Column types | all strings | Polars guesses `int`/`float`/`bool`/`str`; `"01"` becomes `1` | ✅ |
+| 4 | Schema types | `type: string` passes for numbers | `type: string` fails for numeric columns | ✅ |
+| 5 | Subsample columns | list, or `str` when there is one value | always a list/array, even for one value | ✅ |
+| 6 | Pickling / deepcopy | works | `TypeError` | ✅ |
+| 7 | Duplicate sample names | merged into lists | table keeps separate rows; `get_sample()`/`get_samples()` merge them | ✅ |
+| 8 | Adding samples | `add_samples()` updates right away | `add_sample()` needs `reprocess()` afterwards | ✅ |
+| 9 | Config edits | modifiers not re-applied | modifiers not re-applied; call `reprocess()` | ✅ |
+| 10 | Amendments | str or list; `deactivate_amendments()`; `amendments` and `list_amendments` are properties | list only; no deactivate; `list_amendments()` is a method; activating reloads from file and loses in-memory edits | ✅ |
+| 11 | `subsample_table` | pandas | Polars, or `None` | ✅ |
+| 12 | `$VAR` in the `sample_table` path | expanded | not expanded (it still works in `derive`) | ✅ |
+| 13 | Empty cells | `''`, or NaN in subsample columns | `None` (Polars, `Sample`), NaN (pandas) | ✅ |
+| 14 | `config["sample_table"]` | absolute path | as written (relative) | ✅ |
+| 15 | Table is a copy | cached and editable in place | new copy on every call; in-place edits are lost; repeated `sample_table` calls are slow on big tables | – |
+| 16 | Numeric sample names | `"1"` (str) | `1` (int); `loc["1"]` raises `KeyError`, `get_sample("1")` raises `RuntimeError` | – |
+| 17 | Type guessing looks at 10,000 rows | – | text after row 10,000 in a numeric column fails the load | – |
+| 18 | TSV files | accepted | `ValueError` (only yaml/csv/PEPHub) | – |
+| 19 | Remote config URL | works | fails (a CSV URL works) | – |
+| 20 | `append:` with a list value | works | `ValueError` | – |
+| 21 | `sample_modifiers` without `sample_table` | loads | `ValueError` | – |
+| 22 | `config` type | plain `dict` | `Config` mapping; `config.get("name")` returns `''` | – |
+| 23 | `name` | taken from the folder name | `None` | – |
+| 24 | `to_dict()` | includes the config (`project` key) | samples only, unless `raw=True` | – |
+| 25 | `samples` | `list` | `SamplesIter`; no slicing | – |
+| 26 | `Sample` | can be changed | read-only | – |
+| 27 | `subsample_name` column | in the merged table | missing | – |
+| 28 | Column order after `imply` | config order | different | – |
+| 29 | `str(project)` | project summary | prints the table | – |
+| 30 | Validation exception | `eido.exceptions.EidoValidationError`, full message | `peprs.eido.EidoValidationError`, short message; details in `errors_by_type` | – |
+| 31 | Schema `tangible` | read from `samples.items` | read only from the top level; there it raises `PathAttrNotFoundError` | – |
+| 32 | Schema relative `imports` | resolved against the current directory, usually fails | resolved against the schema's folder (better) | – |
+| 33 | `pathlib.Path` input | fails | works (better) | – |
+| 34 | Error types | `OSError`/`ValueError` with peppy messages | different exception types and messages (e.g. `RuntimeError`, `OSError (os error 2)`) | – |
+| 35 | Missing peppy APIs | – | no `remove_samples`, `Project()` with no arguments, `defer_samples_creation`, `==`, `copy()`, `validate_sample` by index, `validate_original_samples`, eido filters, full PEPHub client | – |
+| 36 | Dependencies | pandas required | polars + `pyarrow>=24`; pandas optional (without it, `to_pandas()` gives an unclear `AttributeError`) | partly ("Why" section) |
+| 37 | Platforms | pure Python, installs anywhere | no linux-aarch64 or musllinux wheels, and the Linux wheels need glibc 2.28 or newer, so other Linux systems must build from source with Rust | – |

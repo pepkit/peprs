@@ -2,6 +2,7 @@ site_name: peprs
 nav:
   - 🚀 Getting started: README.md
   - ⚙️ Installation: installation.md
+  - 🔁 Differences from peppy: migrate-from-peppy.md
   - 🧭 How-to guides:
     - Load a project: howto-load.md
     - Use amendments: howto-amendments.md
