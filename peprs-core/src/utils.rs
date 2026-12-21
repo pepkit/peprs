@@ -159,12 +159,28 @@ pub fn resolve_yaml_to_dataframe(path: &Path) -> Result<DataFrame, Error> {
     Ok(df)
 }
 
+/// Build a CSV dtype-overwrite schema forcing `cols` to `String`.
+/// Names absent from the file are ignored. Returns `None` if `cols` is empty.
+pub fn string_index_schema(cols: &[String]) -> Option<SchemaRef> {
+    if cols.is_empty() {
+        return None;
+    }
+    let mut schema = Schema::default();
+    for c in cols {
+        schema.with_column(PlSmallStr::from_str(c), DataType::String);
+    }
+    Some(Arc::new(schema))
+}
+
 /// Resolve a CSV path: try local file first, then fetch as URL via ureq.
-pub fn resolve_csv_to_dataframe(path: &Path) -> Result<DataFrame, Error> {
+pub fn resolve_csv_to_dataframe(path: &Path, string_cols: &[String]) -> Result<DataFrame, Error> {
+    let overwrite = string_index_schema(string_cols);
+
     if path.exists() {
         let df = LazyCsvReader::new(PlRefPath::new(path.to_str().unwrap()))
             .with_has_header(true)
             .with_infer_schema_length(Some(10_000))
+            .with_dtype_overwrite(overwrite)
             .finish()?
             .collect()?;
         return Ok(df);
@@ -188,6 +204,7 @@ pub fn resolve_csv_to_dataframe(path: &Path) -> Result<DataFrame, Error> {
         let df = CsvReadOptions::default()
             .with_has_header(true)
             .with_infer_schema_length(Some(10_000))
+            .with_schema_overwrite(overwrite)
             .into_reader_with_file_handle(cursor)
             .finish()?;
 
