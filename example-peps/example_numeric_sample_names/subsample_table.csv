@@ -1,0 +1,5 @@
+sample_name,subsample_name,file
+1,sub_a,data/1a.fq
+1,sub_b,data/1b.fq
+2,sub_a,data/2a.fq
+001,sub_a,data/001a.fq
