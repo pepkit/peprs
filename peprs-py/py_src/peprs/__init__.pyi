@@ -113,7 +113,7 @@ class Project:
 
     def __init__(
         self,
-        path: Union[str, os.PathLike],
+        path: Optional[Union[str, os.PathLike]] = None,
         amendments: Optional[List[str]] = None,
         sample_table_index: Optional[str] = None,
         subsample_table_index: Optional[List[str]] = None,
@@ -127,7 +127,7 @@ class Project:
 
         :param path: path to a .yaml/.yml config, a .csv sample table, or a
             PEPHub registry path. Accepts a ``str`` or any ``os.PathLike``
-            (e.g. ``pathlib.Path``)
+            (e.g. ``pathlib.Path``). Left out, the project is empty
         :param amendments: list of amendment names to activate
         :param sample_table_index: column name to use as the sample index
         :param subsample_table_index: column names for subsample table indices
@@ -169,7 +169,11 @@ class Project:
 
     @classmethod
     def from_dict(
-        cls, pep_dictionary: Dict[str, Any], *, typed: bool = True
+        cls,
+        pep_dictionary: Dict[str, Any],
+        *,
+        typed: bool = True,
+        expand_globs: bool = False,
     ) -> "Project":
         """Create a Project from a Python dict.
 
@@ -179,6 +183,7 @@ class Project:
             "subsamples" should be a list of lists of subsample dicts.
         :param typed: see :class:`Project`. Values keep the types they have in the
             dict either way
+        :param expand_globs: see :class:`Project`
         """
         ...
 

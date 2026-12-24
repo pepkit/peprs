@@ -24,7 +24,7 @@ use crate::utils::anyvalue_to_pyobject;
 ///
 /// Python-exposed PEP project, wrapping a [`Project`] from peprs-core.
 ///
-#[pyclass(name = "Project")]
+#[pyclass(name = "Project", subclass)]
 pub struct PyProject {
     pub inner: Project,
 }
@@ -43,8 +43,7 @@ impl PyProject {
     ///
     /// * `path` - Path to a `.yaml`/`.yml` config, a `.csv` sample table, or a
     ///   PepHub registry path. Accepts a `str` or any `os.PathLike` (e.g.
-    ///   `pathlib.Path`).
-    ///
+    ///   `pathlib.Path`). Left out, the project is empty.
     /// * `typed` - Pass `False` to get the sample values peppy gives: cells stay
     ///   text (`"007"`, not `7`), blank cells are `""`, attributes a sample does
     ///   not have are left out, and single values are not wrapped in lists.
@@ -57,15 +56,22 @@ impl PyProject {
     /// path could not be loaded from PepHub.
     ///
     #[new]
-    #[pyo3(signature = (path, amendments=None, sample_table_index=None, subsample_table_index=None, *, typed=true, expand_globs=false))]
+    #[pyo3(signature = (path=None, amendments=None, sample_table_index=None, subsample_table_index=None, *, typed=true, expand_globs=false))]
     pub fn py_new(
-        path: PathBuf,
+        path: Option<PathBuf>,
         amendments: Option<Vec<String>>,
         sample_table_index: Option<String>,
         subsample_table_index: Option<Vec<String>>,
         typed: bool,
         expand_globs: bool,
     ) -> Result<Self, PeprsCoreError> {
+        let Some(path) = path else {
+            let inner = Project::from_dataframe(DataFrame::empty())
+                .with_typed(typed)
+                .with_expand_globs(expand_globs)
+                .build()?;
+            return Ok(PyProject { inner });
+        };
         let path_str = path.to_string_lossy();
         let mut builder = if path_str.ends_with(".yaml") || path_str.ends_with(".yml") {
             Project::from_config(&path)
@@ -197,18 +203,21 @@ impl PyProject {
     ///
     /// * `pep_dictionary` - A Python dict with keys `"config"`, `"samples"`, and optionally `"subsamples"`.
     /// * `typed` - See the constructor. Values keep the types they have in the dict either way.
+    /// * `expand_globs` - See the constructor.
     ///
     /// # Returns
     ///
-    /// A new `PyProject`.
+    /// A new instance of the class this is called on, so that a Python subclass
+    /// gets its own type back.
     ///
     #[classmethod]
-    #[pyo3(signature = (pep_dictionary, *, typed=true))]
-    pub fn from_dict(
-        _cls: &Bound<'_, PyType>,
-        pep_dictionary: &Bound<'_, PyDict>,
+    #[pyo3(signature = (pep_dictionary, *, typed=true, expand_globs=false))]
+    pub fn from_dict<'py>(
+        cls: &Bound<'py, PyType>,
+        pep_dictionary: &Bound<'py, PyDict>,
         typed: bool,
-    ) -> PyResult<Self> {
+        expand_globs: bool,
+    ) -> PyResult<Bound<'py, PyProject>> {
         // 1. Config
         let config_obj = pep_dictionary
             .get_item("config")?
@@ -240,9 +249,12 @@ impl PyProject {
         // 4. Build
         let inner = Project::from_memory(config, samples_df, subsamples)
             .with_typed(typed)
+            .with_expand_globs(expand_globs)
             .build()
             .map_err(|e| PyRuntimeError::new_err(e.to_string()))?;
-        Ok(PyProject { inner })
+        let project = cls.call0()?.cast_into::<PyProject>()?;
+        project.borrow_mut().inner = inner;
+        Ok(project)
     }
 
     ///

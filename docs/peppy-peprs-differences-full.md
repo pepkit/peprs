@@ -2,7 +2,7 @@
 
 Tested with peppy 0.40.8 and peprs 0.3.0. "Doc" marks whether the difference is in [`migrate-from-peppy.md`](migrate-from-peppy.md).
 
-Some rows go away when the project is loaded with `typed=False`; those rows say so.
+Some rows go away when the project is loaded with `typed=False`; those rows say so. The `peprs.peppy` module also covers rows 2, 24 and 25.
 
 | # | Difference | peppy | peprs | Doc |
 |---|---|---|---|---|
@@ -40,6 +40,6 @@ Some rows go away when the project is loaded with `typed=False`; those rows say 
 | 32 | Schema relative `imports` | resolved against the current directory, usually fails | resolved against the schema's folder (better) | – |
 | 33 | `pathlib.Path` input | fails | works (better) | – |
 | 34 | Error types | `OSError`/`ValueError` with peppy messages | different exception types and messages (e.g. `RuntimeError`, `OSError (os error 2)`) | – |
-| 35 | Missing peppy APIs | – | no `remove_samples`, `Project()` with no arguments, `defer_samples_creation`, `==`, `copy()`, `validate_sample` by index, `validate_original_samples`, eido filters, full PEPHub client | – |
+| 35 | Missing peppy APIs | – | no `remove_samples`, `defer_samples_creation`, `==`, `copy()`, `validate_sample` by index, `validate_original_samples`, eido filters, full PEPHub client | – |
 | 36 | Dependencies | pandas required | polars + `pyarrow>=24`; pandas optional (without it, `to_pandas()` gives an unclear `AttributeError`) | partly ("Why" section) |
 | 37 | Platforms | pure Python, installs anywhere | no linux-aarch64 or musllinux wheels, and the Linux wheels need glibc 2.28 or newer, so other Linux systems must build from source with Rust | – |

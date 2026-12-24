@@ -2,8 +2,29 @@
 
 `peprs` is a ground-up rewrite of [peppy](https://pep.databio.org/peppy/) in Rust.
 It reads the same PEPs and follows the same [specification](https://pep.databio.org/spec/specification/), but under the hood almost everything is new: a Rust core, sample tables stored in [Polars](https://pola.rs), and real column types.
-Most code moves over with small changes, but the Python API is not a drop-in replacement.
-This page shows exactly what is different, how to update your code, and why we made these choices.
+`peprs.Project` itself is not a drop-in replacement for `peppy.Project`, but the `peprs.peppy` module covers the common calls.
+This page starts with that module, then shows exactly what is different in `peprs.Project`, how to update your code, and why we made these choices.
+
+## Drop-in module
+
+Change the import and leave the rest of the code alone:
+
+```python
+from peprs import peppy  # was: import peppy
+
+project = peppy.Project("project_config.yaml")
+```
+
+`peppy.Project` takes peppy's arguments and gives peppy's sample values. It is a subclass of `peprs.Project`, so tools that expect one of those accept it.
+
+- **Covered:** `Project(cfg, ...)`, an empty `Project()`, `from_pandas`, `from_dict`, `to_dict`, `samples` as a list, and `sample_table` as a pandas DataFrame.
+- **Not covered:** `from_sample_yaml` and `from_pephub` (they return a plain `peprs.Project`), editing samples, copying and pickling, merging repeated sample names, `deactivate_amendments`, TSV files, the eido and PEPhub client modules, peppy's exception classes, and private methods such as `_from_dict`.
+
+Because a column has one type, a numeric column with blank cells becomes text when it comes from a DataFrame or a dictionary, and a one-item list in the sample table comes back as its value.
+
+Like peppy, this module expands wildcards in derived paths. Do not use it for PEPs you do not trust.
+
+## Peppy's values from `peprs.Project`
 
 To get the same sample values as peppy, load the PEP with `Project(path, typed=False)`. That undoes rows 3, 5 and 13 below in `samples`, `get_sample()` and `to_dict()`.
 Add `expand_globs=True` to expand `*` and `[` in derived paths to the matching files, as peppy does. Leave it off for PEPs you do not trust, because it puts the names of local files into the samples.

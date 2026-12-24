@@ -5,7 +5,9 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 ## [Unreleased]
 ### Added:
 - `typed=False` for `Project(...)` and `from_dict` gives the sample values peppy gives: cells stay text, blank cells are empty text, and single values are not wrapped in lists.
-- `expand_globs=True` for `Project(...)` expands `*` and `[` in derived paths to the matching files.
+- `expand_globs=True` for `Project(...)` expands `*` and `[` in derived paths to the matching files. `from_dict` takes it too.
+- `peprs.peppy`: a `Project` that takes peppy's calls and gives peppy's sample values. Use `from peprs import peppy` in place of `import peppy`.
+- `Project()` with no path gives an empty project, and Python code can subclass `peprs.Project`.
 
 ### Fixed:
 - `from_dict` accepts a column that holds a list for some samples and a single value for others, and columns that first appear or change type after row 100.
