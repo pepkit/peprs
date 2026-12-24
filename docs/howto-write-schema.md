@@ -106,9 +106,9 @@ You can also split your own schemas, for example a `base.yaml` shared by several
 
 ## Mark attributes that point to files
 
-JSON Schema only checks values, not whether files exist. eido adds two top-level lists for that:
+JSON Schema only checks values, not whether files exist. eido adds two lists for that, next to `properties` under `samples.items`:
 
-- `tangible`: attributes that must point to existing files. Validation fails if a file is missing.
+- `tangible`: attributes that must point to existing files. `validate_input_files()` fails if a file is missing.
 - `files`: attributes that point to files that don't have to exist, such as `read2` for single-end samples. A missing file is not an error; `peprs` prints a warning. This check runs only when `tangible` lists at least one attribute.
 
 ```yaml
@@ -124,12 +124,14 @@ properties:
           type: string
       required:
         - read1
-tangible:
-  - read1
-files:
-  - read1
-  - read2
+      tangible:
+        - read1
+      files:
+        - read1
+        - read2
 ```
+
+You can also put the two lists at the top level of the schema. Then `validate_project()` and `peprs validate` check the files too, so validation fails on a computer that does not have them.
 
 ## Generate a schema from Pydantic models
 

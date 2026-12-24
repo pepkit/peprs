@@ -61,7 +61,9 @@ except EidoValidationError as e:
 ```
 
 ```text
-Validation failed: 1 missing_column, 2 missing_required
+Validation failed with 2 error(s):
+  - /properties/genome: Required column 'genome' is missing from sample table
+  - "genome" is a required property (samples: frog_1, frog_2)
 [{'path': '', 'message': '"genome" is a required property', 'sample_names': ['frog_1', 'frog_2']}]
 ```
 

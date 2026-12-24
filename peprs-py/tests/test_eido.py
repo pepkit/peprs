@@ -35,6 +35,28 @@ class TestProjectValidation:
         validate_project(project=eido_project_object, schema=schema_dict)
 
 
+    def test_message_lists_every_error(self):
+        """The exception text says what failed, where, and for which samples."""
+        samples = [{"sample_name": f"s{i}", "lane": "x"} for i in range(8)]
+        project = Project.from_dict({"config": {}, "samples": samples})
+        items = {"properties": {"lane": {"type": "integer"}}, "required": ["genome"]}
+        schema = {"properties": {"samples": {"type": "array", "items": items}}}
+        with pytest.raises(EidoValidationError) as error:
+            validate_project(project=project, schema=schema)
+        for detail in ("genome", "lane", "s0"):
+            assert detail in str(error.value)
+        lane = error.value.errors_by_type["type_mismatch"][0]
+        assert len(lane["sample_names"]) == 8
+
+    def test_empty_top_level_tangible(self):
+        """Files listed under the samples are still left to `validate_input_files`."""
+        samples = [{"sample_name": "s1", "reads": "/not/here.fq"}]
+        project = Project.from_dict({"config": {}, "samples": samples})
+        items = {"properties": {"reads": {"type": "string"}}, "tangible": ["reads"]}
+        schema = {"properties": {"samples": {"type": "array", "items": items}}}
+        validate_project(project=project, schema={**schema, "tangible": []})
+
+
 class TestSampleValidation:
     def test_validate_works(self, eido_project_object, schema_samples_file_path):
         """Valid sample passes validation."""
@@ -82,6 +104,22 @@ class TestInputFileValidation:
         schema_path = os.path.join(EIDO_DATA_DIR, "schemas", "schema_with_tangible.yaml")
         with pytest.raises(PathAttrNotFoundError):
             validate_input_files(project=prj, schema=schema_path)
+
+    def test_files_listed_under_items(self, tmp_path):
+        """`tangible` counts where the eido spec puts it, in `samples.items`."""
+        (tmp_path / "here.fq").touch()
+        items = {"properties": {"file": {"type": "string"}}, "tangible": ["file"]}
+        schema = {"properties": {"samples": {"type": "array", "items": items}}}
+
+        def project(name):
+            sample = {"sample_name": "a", "file": str(tmp_path / name)}
+            return Project.from_dict({"config": {}, "samples": [sample]})
+
+        validate_input_files(project=project("here.fq"), schema=schema)
+        with pytest.raises(PathAttrNotFoundError):
+            validate_input_files(project=project("gone.fq"), schema=schema)
+        # like eido, validating the project does not look for the files
+        validate_project(project=project("gone.fq"), schema=schema)
 
     def test_validate_values(self, pep_value_check, schema_value_check):
         """Value check schema raises EidoValidationError."""

@@ -2,6 +2,8 @@ use crate::error::Result;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 use std::collections::HashMap;
+
+use indexmap::IndexMap;
 use std::path::Path;
 
 ///
@@ -44,13 +46,33 @@ fn normalize_subsample_table_index(value: Value) -> Result<Option<Vec<String>>> 
 
 use crate::consts::DEFAULT_PEP_VERSION;
 
+fn default_pep_version() -> String {
+    DEFAULT_PEP_VERSION.to_string()
+}
+
+///
+/// Deserialize a description, turning a number or other non-text value into text.
+///
+fn deserialize_description<'de, D>(deserializer: D) -> std::result::Result<Option<String>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    Ok(match Value::deserialize(deserializer)? {
+        Value::Null => None,
+        Value::String(text) => Some(text),
+        other => Some(other.to_string()),
+    })
+}
+
 ///
 /// Top-level PEP project configuration parsed from a YAML file.
 ///
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct ProjectConfig {
+    #[serde(default = "default_pep_version")]
     pub pep_version: String,
     pub name: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_description")]
     pub description: Option<String>,
     pub sample_table: Option<String>,
     pub subsample_table: Option<SubsampleTable>,
@@ -88,8 +110,8 @@ pub enum SubsampleTableIndex {
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct SampleModifiers {
     pub remove: Option<Vec<String>>,
-    pub append: Option<HashMap<String, String>>,
-    pub duplicate: Option<HashMap<String, String>>,
+    pub append: Option<IndexMap<String, Value>>,
+    pub duplicate: Option<IndexMap<String, String>>,
     pub imply: Option<Vec<ImplyRule>>,
     pub derive: Option<DeriveRule>,
 }
@@ -102,7 +124,7 @@ pub struct ImplyRule {
     #[serde(rename = "if")]
     pub if_condition: HashMap<String, ImplyCondition>,
     #[serde(rename = "then")]
-    pub then_action: HashMap<String, String>,
+    pub then_action: IndexMap<String, Value>,
 }
 
 ///
@@ -111,8 +133,9 @@ pub struct ImplyRule {
 #[derive(Debug, Serialize, Deserialize, Clone)]
 #[serde(untagged)]
 pub enum ImplyCondition {
-    Single(String),
-    Multiple(Vec<String>),
+    // tried in order, and `Value` accepts a list too
+    Multiple(Vec<Value>),
+    Single(Value),
 }
 
 ///
@@ -228,7 +251,7 @@ impl ProjectConfig {
 impl Default for ProjectConfig {
     fn default() -> Self {
         Self {
-            pep_version: String::from(DEFAULT_PEP_VERSION),
+            pep_version: default_pep_version(),
             name: None,
             description: None,
             sample_table: None,

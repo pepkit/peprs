@@ -7,6 +7,11 @@ name: Build and publish wheels and sdist to PyPI
 
 on:
   workflow_dispatch:
+    inputs:
+      publish:
+        description: 'Publish to PyPI. Leave unchecked to only build the wheels'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -20,7 +25,8 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        target: [x86_64]
+        target: [x86_64, aarch64]
+        platform: [manylinux_2_28, musllinux_1_2]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -33,11 +39,11 @@ jobs:
           target: ${{ matrix.target }}
           args: --release --out dist --find-interpreter
           sccache: 'true'
-          manylinux: manylinux_2_28
+          manylinux: ${{ matrix.platform }}
       - name: Upload wheels
         uses: actions/upload-artifact@v4
         with:
-          name: wheels-linux-${{ matrix.target }}
+          name: wheels-linux-${{ matrix.target }}-${{ matrix.platform }}
           path: ./peprs-py/dist
 
   windows:
@@ -105,6 +111,7 @@ jobs:
 
   release:
     name: Release
+    if: ${{ inputs.publish }}
     runs-on: ubuntu-latest
     environment: release
     permissions:
