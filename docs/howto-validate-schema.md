@@ -46,7 +46,9 @@ To write your own schema, see [How to write an eido schema](/peprs/howto-write-s
     ```
 
     ```text
-    Validation failed: 1 missing_column, 2 missing_required
+    Validation failed with 2 error(s):
+      - /properties/genome: Required column 'genome' is missing from sample table
+      - "genome" is a required property (samples: frog_1, frog_2)
     ```
 
 === "Rust"
@@ -254,8 +256,8 @@ A schema can also be a dict (Python), a `serde_json` value (Rust), or a JSON str
 
 ## Check that input files exist
 
-If the schema lists attributes under [`tangible`](/peprs/howto-write-schema/#mark-attributes-that-point-to-files), validation also checks that those files exist.
-The file check runs after the schema check passes.
+If the schema lists attributes under [`tangible`](/peprs/howto-write-schema/#mark-attributes-that-point-to-files), `validate_input_files()` checks that those files exist.
+When the list is at the top level of the schema, as it is here, validating the project runs the check too, after the schema check passes.
 
 This schema requires each sample's `file` to exist. The files of the example project (`data/frog1_data.txt`, `data/frog2_data.txt`) aren't there, so it fails:
 

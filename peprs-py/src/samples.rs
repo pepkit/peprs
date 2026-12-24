@@ -19,13 +19,23 @@ pub fn sample_to_pysample(py: Python, sample: &Sample) -> PySample {
 ///
 /// A single sample with both attribute and dict-style access.
 ///
-#[pyclass(name = "Sample")]
+#[pyclass(name = "Sample", module = "peprs")]
 pub struct PySample {
     inner: HashMap<String, Py<PyAny>>,
 }
 
 #[pymethods]
 impl PySample {
+    #[new]
+    fn new(attributes: HashMap<String, Py<PyAny>>) -> Self {
+        PySample { inner: attributes }
+    }
+
+    /// Lets `pickle` and `copy` rebuild the sample from its attributes.
+    fn __getnewargs__(&self, py: Python) -> PyResult<(Py<PyAny>,)> {
+        Ok((self.to_dict(py)?,))
+    }
+
     fn __getitem__(&self, py: Python, key: &str) -> PyResult<Py<PyAny>> {
         self.inner
             .get(key)

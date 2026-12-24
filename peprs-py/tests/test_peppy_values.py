@@ -54,3 +54,23 @@ def test_mixed_column_round_trip():
     typed = peprs.Project.from_dict(pep).to_dict()["samples"]
     assert [typed[i]["reads"] for i in (0, 1)] == [["r0"], ["a", "b"]]
     assert typed[149]["late"] == "x"
+
+
+def test_lists_of_one_item():
+    """A list stays a list, except in a column that also holds single values."""
+    samples = [
+        {"sample_name": "a", "reads": ["x"], "mixed": ["x", "y"]},
+        {"sample_name": "b", "reads": ["y", "z"], "mixed": "x"},
+    ]
+    project = peprs.Project.from_dict({"config": {}, "samples": samples}, typed=False)
+    assert project.to_dict()["samples"] == samples
+    assert project.to_dict(raw=True)["samples"] == samples
+
+
+def test_numeric_sample_names(tmp_path):
+    table = tmp_path / "samples.tsv"
+    table.write_text("sample_name\tlane\n1\t3\n2\t4\n")
+    from_rows = {"config": {}, "samples": [{"sample_name": 1, "lane": 3}]}
+    for project in (peprs.Project(table), peprs.Project.from_dict(from_rows)):
+        assert project.get_sample("1").to_dict() == {"sample_name": "1", "lane": 3}
+        assert project.to_pandas().loc["1", "lane"] == 3

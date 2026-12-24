@@ -181,6 +181,17 @@ pub fn expand_glob(pattern: &str) -> Vec<String> {
     paths
 }
 
+/// Turn the `name` column into text, if the table has one.
+pub fn cast_to_text(mut df: DataFrame, name: &str) -> PolarsResult<DataFrame> {
+    if let Ok(column) = df.column(name)
+        && !column.dtype().is_nested()
+    {
+        let column = column.cast(&DataType::String)?;
+        df.with_column(column)?;
+    }
+    Ok(df)
+}
+
 /// Convert a single JSON object into a one-row DataFrame.
 ///
 /// The object is wrapped in a JSON array and read via the JSON reader so column
@@ -234,10 +245,30 @@ fn infer_schema_length(typed: bool) -> Option<usize> {
     Some(if typed { 10_000 } else { 0 })
 }
 
-/// Read a local CSV file. With `typed` false, every cell is text and a blank
-/// cell is empty text rather than null.
-pub fn read_csv_file(path: &Path, typed: bool) -> PolarsResult<DataFrame> {
+/// The cell separator of a table: a tab for a `.tsv` file, otherwise a comma.
+fn separator(path: &Path) -> u8 {
+    if path.extension().is_some_and(|ext| ext == "tsv") {
+        b'\t'
+    } else {
+        b','
+    }
+}
+
+/// Make the reader keep the `names` columns as text, so that sample `007` does not
+/// become `7`.
+fn as_text(names: &[String]) -> Option<SchemaRef> {
+    let fields = names
+        .iter()
+        .map(|name| Field::new(name.as_str().into(), DataType::String));
+    Some(Arc::new(Schema::from_iter(fields)))
+}
+
+/// Read a local CSV or TSV file, keeping the `names` columns as text. With `typed`
+/// false, every cell is text and a blank cell is empty text rather than null.
+pub fn read_csv_file(path: &Path, typed: bool, names: &[String]) -> PolarsResult<DataFrame> {
     LazyCsvReader::new(PlRefPath::new(path.to_str().unwrap()))
+        .with_separator(separator(path))
+        .with_dtype_overwrite(as_text(names))
         .with_has_header(true)
         .with_infer_schema_length(infer_schema_length(typed))
         .with_missing_is_null(typed)
@@ -246,9 +277,13 @@ pub fn read_csv_file(path: &Path, typed: bool) -> PolarsResult<DataFrame> {
 }
 
 /// Resolve a CSV path: try local file first, then fetch as URL via ureq.
-pub fn resolve_csv_to_dataframe(path: &Path, typed: bool) -> Result<DataFrame, Error> {
+pub fn resolve_csv_to_dataframe(
+    path: &Path,
+    typed: bool,
+    names: &[String],
+) -> Result<DataFrame, Error> {
     if path.exists() {
-        return Ok(read_csv_file(path, typed)?);
+        return Ok(read_csv_file(path, typed, names)?);
     }
 
     #[cfg(feature = "native")]
@@ -269,7 +304,12 @@ pub fn resolve_csv_to_dataframe(path: &Path, typed: bool) -> Result<DataFrame, E
         let df = CsvReadOptions::default()
             .with_has_header(true)
             .with_infer_schema_length(infer_schema_length(typed))
-            .map_parse_options(|options| options.with_missing_is_null(typed))
+            .with_schema_overwrite(as_text(names))
+            .map_parse_options(|options| {
+                options
+                    .with_missing_is_null(typed)
+                    .with_separator(separator(path))
+            })
             .into_reader_with_file_handle(cursor)
             .finish()?;
 

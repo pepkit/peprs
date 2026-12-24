@@ -13,6 +13,8 @@ class Sample:
     ``keys()``, ``values()``, ``items()``, ``get()`` methods.
     """
 
+    def __init__(self, attributes: Dict[str, Any]) -> None: ...
+
     def __getitem__(self, key: str) -> Any:
         """Get a sample attribute by key.
 

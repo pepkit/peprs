@@ -24,24 +24,42 @@ use crate::utils::anyvalue_to_pyobject;
 ///
 /// Python-exposed PEP project, wrapping a [`Project`] from peprs-core.
 ///
-#[pyclass(name = "Project", subclass)]
+#[pyclass(name = "Project", module = "peprs", subclass)]
 pub struct PyProject {
     pub inner: Project,
 }
+
+/// What a pickled project holds: the config as JSON; the processed, raw and
+/// subsample tables; the two index names; the config path; `typed`,
+/// `expand_globs`, `mixed_columns` and `wrapped_columns`; and any attributes set from Python.
+type ProjectState<'py> = (
+    String,
+    PyDataFrame,
+    PyDataFrame,
+    Option<Vec<PyDataFrame>>,
+    String,
+    Option<Vec<String>>,
+    Option<PathBuf>,
+    bool,
+    bool,
+    HashSet<String>,
+    HashSet<String>,
+    Option<Bound<'py, PyAny>>,
+);
 
 #[pymethods]
 impl PyProject {
     ///
     /// Create a new Project from a YAML config or CSV file path.
     ///
-    /// If `path` is neither a `.yaml`/`.yml` nor a `.csv` file, it is treated as
+    /// If `path` is neither a `.yaml`/`.yml` nor a `.csv`/`.tsv` file, it is treated as
     /// a PepHub registry path (e.g. `"namespace/name:tag"`) and loaded from
     /// PepHub. If that also fails, the original unsupported-format error is
     /// returned.
     ///
     /// # Arguments
     ///
-    /// * `path` - Path to a `.yaml`/`.yml` config, a `.csv` sample table, or a
+    /// * `path` - Path to a `.yaml`/`.yml` config, a `.csv` or `.tsv` sample table, or a
     ///   PepHub registry path. Accepts a `str` or any `os.PathLike` (e.g.
     ///   `pathlib.Path`). Left out, the project is empty.
     /// * `typed` - Pass `False` to get the sample values peppy gives: cells stay
@@ -75,12 +93,12 @@ impl PyProject {
         let path_str = path.to_string_lossy();
         let mut builder = if path_str.ends_with(".yaml") || path_str.ends_with(".yml") {
             Project::from_config(&path)
-        } else if path_str.ends_with(".csv") {
+        } else if path_str.ends_with(".csv") || path_str.ends_with(".tsv") {
             Project::from_csv(&path)?
         } else {
             return load_from_pephub(&path_str, typed, expand_globs).map_err(|_| {
                 PeprsCoreError::from(peprs_core::error::Error::InvalidFormat(
-                    "Input file must be yaml, csv, or PEPhub path.".to_string(),
+                    "Input file must be yaml, csv, tsv, or PEPhub path.".to_string(),
                 ))
             });
         };
@@ -232,14 +250,15 @@ impl PyProject {
         let samples_obj = pep_dictionary
             .get_item("samples")?
             .ok_or_else(|| PyValueError::new_err("Missing 'samples' key"))?;
-        let samples_df = rows_to_dataframe(&samples_obj)?;
+        let mut mixed = HashSet::new();
+        let samples_df = rows_to_dataframe(&samples_obj, &mut mixed)?;
 
         // 3. Subsamples
         let subsamples = match pep_dictionary.get_item("subsamples")? {
             Some(subs_list) if !subs_list.is_none() => {
                 let mut dfs = Vec::new();
                 for sub_item in subs_list.try_iter()? {
-                    dfs.push(rows_to_dataframe(&sub_item?)?);
+                    dfs.push(rows_to_dataframe(&sub_item?, &mut HashSet::new())?);
                 }
                 Some(dfs)
             }
@@ -247,11 +266,12 @@ impl PyProject {
         };
 
         // 4. Build
-        let inner = Project::from_memory(config, samples_df, subsamples)
+        let mut inner = Project::from_memory(config, samples_df, subsamples)
             .with_typed(typed)
             .with_expand_globs(expand_globs)
             .build()
             .map_err(|e| PyRuntimeError::new_err(e.to_string()))?;
+        inner.mixed_columns = mixed;
         let project = cls.call0()?.cast_into::<PyProject>()?;
         project.borrow_mut().inner = inner;
         Ok(project)
@@ -847,6 +867,64 @@ impl PyProject {
         self.inner == other.inner
     }
 
+    /// Lets `pickle` and `copy` work, for subclasses too.
+    fn __getstate__<'py>(slf: &Bound<'py, Self>) -> PyResult<ProjectState<'py>> {
+        let project = &slf.borrow().inner;
+        let tables = project.subsamples.as_ref();
+        Ok((
+            serde_json::to_string(&project.config)
+                .map_err(|e| PyRuntimeError::new_err(e.to_string()))?,
+            PyDataFrame(project.samples.clone()),
+            PyDataFrame(project.samples_raw.clone()),
+            tables.map(|tables| tables.iter().cloned().map(PyDataFrame).collect()),
+            project.sample_table_index.clone(),
+            project.subsample_table_index.clone(),
+            project.config_path.clone(),
+            project.typed,
+            project.expand_globs,
+            project.mixed_columns.clone(),
+            project.wrapped_columns.clone(),
+            slf.getattr("__dict__").ok(),
+        ))
+    }
+
+    /// Fill the empty project that `pickle` and `copy` start from.
+    fn __setstate__(slf: &Bound<'_, Self>, state: ProjectState<'_>) -> PyResult<()> {
+        let (
+            config,
+            samples,
+            samples_raw,
+            subsamples,
+            sample_table_index,
+            subsample_table_index,
+            config_path,
+            typed,
+            expand_globs,
+            mixed_columns,
+            wrapped_columns,
+            attributes,
+        ) = state;
+        let project = &mut slf.borrow_mut().inner;
+        project.config =
+            serde_json::from_str(&config).map_err(|e| PyValueError::new_err(e.to_string()))?;
+        project.samples = samples.into();
+        project.samples_raw = samples_raw.into();
+        project.subsamples =
+            subsamples.map(|tables| tables.into_iter().map(DataFrame::from).collect());
+        project.sample_table_index = sample_table_index;
+        project.subsample_table_index = subsample_table_index;
+        project.config_path = config_path;
+        project.typed = typed;
+        project.expand_globs = expand_globs;
+        project.mixed_columns = mixed_columns;
+        project.wrapped_columns = wrapped_columns;
+        if let Some(attributes) = attributes {
+            slf.getattr("__dict__")?
+                .call_method1("update", (attributes,))?;
+        }
+        Ok(())
+    }
+
     fn __repr__(&self) -> String {
         format!("{}", self.inner.samples)
     }
@@ -869,7 +947,10 @@ impl PyProject {
 /// Build a DataFrame from a list of row dicts (or a dict of columns), using every
 /// row to find the column types. A column holding a list in some rows and a single
 /// value in others becomes a list column.
-fn rows_to_dataframe(rows: &Bound<'_, PyAny>) -> PyResult<DataFrame> {
+fn rows_to_dataframe(
+    rows: &Bound<'_, PyAny>,
+    mixed_columns: &mut HashSet<String>,
+) -> PyResult<DataFrame> {
     let py = rows.py();
     let mut table = rows.clone();
     if let Ok(row_list) = rows.cast::<PyList>() {
@@ -889,6 +970,7 @@ fn rows_to_dataframe(rows: &Bound<'_, PyAny>) -> PyResult<DataFrame> {
                     if let Some(value) = row.get_item(column)? {
                         if !value.is_none() && !value.is_instance_of::<PyList>() {
                             row.set_item(column, PyList::new(py, [value])?)?;
+                            mixed_columns.insert(column.clone());
                         }
                     }
                 }
