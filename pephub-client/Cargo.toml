@@ -1,6 +1,6 @@
 [package]
 name = "pephub-client"
-version = "0.3.0"
+version = "0.4.0"
 description = "HTTP client for the PEPHub registry API"
 edition.workspace = true
 license.workspace = true
@@ -14,7 +14,7 @@ thiserror = "2.0.17"
 ureq = { version = "3.1.2", features = ["json"] }
 
 # our code
-peprs-core = { path = "../peprs-core", version = "0.3.0" }
+peprs-core = { path = "../peprs-core", version = "0.4.0" }
 serde_yaml = "0.9.34"
 serde = "1.0.228"
 toml = "1.1.2+spec-1.1.0"
