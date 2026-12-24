@@ -109,6 +109,14 @@ fn build_grouped_errors<'py>(
     result
 }
 
+/// At most the first 200 characters, since a message can quote a whole cell.
+fn shorten(text: &str) -> String {
+    match text.char_indices().nth(200) {
+        Some((end, _)) => format!("{}...", &text[..end]),
+        None => text.to_string(),
+    }
+}
+
 /// The exception text: the number of errors, then one line for each. Long lists of
 /// samples and of errors are cut short; `errors_by_type` has all of them.
 fn format_validation_errors(categories: &BTreeMap<&str, Vec<GroupedEntry>>) -> String {
@@ -122,11 +130,11 @@ fn format_validation_errors(categories: &BTreeMap<&str, Vec<GroupedEntry>>) -> S
         if !entry.path.is_empty() {
             text.push_str(&format!("{}: ", entry.path));
         }
-        text.push_str(&entry.message);
+        text.push_str(&shorten(&entry.message));
         let names = &entry.sample_names;
         if !names.is_empty() {
-            let shown = names[..names.len().min(MAX_SAMPLES)].join(", ");
-            text.push_str(&format!(" (samples: {shown}"));
+            let shown: Vec<_> = names.iter().take(MAX_SAMPLES).map(|n| shorten(n)).collect();
+            text.push_str(&format!(" (samples: {}", shown.join(", ")));
             if names.len() > MAX_SAMPLES {
                 text.push_str(&format!(" and {} more", names.len() - MAX_SAMPLES));
             }

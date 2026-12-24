@@ -2,6 +2,8 @@ use crate::error::Result;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 use std::collections::HashMap;
+
+use indexmap::IndexMap;
 use std::path::Path;
 
 ///
@@ -108,8 +110,8 @@ pub enum SubsampleTableIndex {
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct SampleModifiers {
     pub remove: Option<Vec<String>>,
-    pub append: Option<HashMap<String, Value>>,
-    pub duplicate: Option<HashMap<String, String>>,
+    pub append: Option<IndexMap<String, Value>>,
+    pub duplicate: Option<IndexMap<String, String>>,
     pub imply: Option<Vec<ImplyRule>>,
     pub derive: Option<DeriveRule>,
 }
@@ -122,7 +124,7 @@ pub struct ImplyRule {
     #[serde(rename = "if")]
     pub if_condition: HashMap<String, ImplyCondition>,
     #[serde(rename = "then")]
-    pub then_action: HashMap<String, Value>,
+    pub then_action: IndexMap<String, Value>,
 }
 
 ///

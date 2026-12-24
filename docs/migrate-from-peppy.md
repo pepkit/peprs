@@ -18,7 +18,7 @@ project = peppy.Project("project_config.yaml")
 `peppy.Project` takes peppy's arguments and gives peppy's sample values. It is a subclass of `peprs.Project`, so tools that expect one of those accept it.
 
 - **Covered:** `Project(cfg, ...)`, an empty `Project()`, `from_pandas`, `from_dict`, `to_dict`, `samples` as a list, and `sample_table` as a pandas DataFrame.
-- **Not covered:** `from_sample_yaml` and `from_pephub` (they return a plain `peprs.Project`), editing samples, merging repeated sample names, `deactivate_amendments`, the eido and PEPhub client modules, peppy's exception classes, and private methods such as `_from_dict`.
+- **Not covered:** `from_sample_yaml` and `from_pephub` (they return a plain `peprs.Project`), editing samples, merging repeated sample names, amendments that change config keys other than the tables and the modifiers, `deactivate_amendments`, the `amendments`, `config_file` and `sample_table_index` attributes, `project[...]`, `peppy.const`, `peppy.utils` and `peppy.exceptions`, the eido and PEPhub client modules, and private methods such as `_from_dict`.
 
 Because a column has one type, a numeric column with blank cells becomes text when it comes from a DataFrame or a dictionary, and a one-item list comes back as its value when other samples have a single value in that column.
 

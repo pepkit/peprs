@@ -80,6 +80,7 @@ def test_project_from_config(tmp_path):
     assert table.loc["a", "code"] == "007"
     assert table.loc["b", "code"] == ""
     assert table.loc["c", "file"] == f"{tmp_path}/x.txt"
+    assert project.to_dict(extended=True)["_sample_dict"]["code"]["a"] == "007"
 
 
 def test_empty_project():

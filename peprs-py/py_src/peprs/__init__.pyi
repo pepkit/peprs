@@ -184,7 +184,7 @@ class Project:
             "samples" should be a list of sample dicts.
             "subsamples" should be a list of lists of subsample dicts.
         :param typed: see :class:`Project`. Values keep the types they have in the
-            dict either way
+            dict either way, except that a column mixing text and numbers becomes text
         :param expand_globs: see :class:`Project`
         """
         ...
@@ -310,7 +310,7 @@ class Project:
         """
         ...
 
-    def activate_amendments(self, amendments: List[str]) -> None:
+    def activate_amendments(self, amendments: Union[str, List[str]]) -> None:
         """Activate one or more amendments, reloading the project from its config.
 
         :param amendments: amendment names to activate

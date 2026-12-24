@@ -1,5 +1,4 @@
-use std::collections::HashMap;
-
+use indexmap::IndexMap;
 use peprs_core::sample::Sample;
 use pyo3::exceptions::{PyAttributeError, PyKeyError, PyRuntimeError};
 use pyo3::prelude::*;
@@ -9,7 +8,7 @@ use crate::utils::anyvalue_to_pyobject;
 
 /// Convert a peprs-core Sample into a PySample.
 pub fn sample_to_pysample(py: Python, sample: &Sample) -> PySample {
-    let inner: HashMap<String, Py<PyAny>> = sample
+    let inner: IndexMap<String, Py<PyAny>> = sample
         .iter()
         .map(|(k, v)| (k.clone(), anyvalue_to_pyobject(py, v)))
         .collect();
@@ -21,13 +20,13 @@ pub fn sample_to_pysample(py: Python, sample: &Sample) -> PySample {
 ///
 #[pyclass(name = "Sample", module = "peprs")]
 pub struct PySample {
-    inner: HashMap<String, Py<PyAny>>,
+    inner: IndexMap<String, Py<PyAny>>,
 }
 
 #[pymethods]
 impl PySample {
     #[new]
-    fn new(attributes: HashMap<String, Py<PyAny>>) -> Self {
+    fn new(attributes: IndexMap<String, Py<PyAny>>) -> Self {
         PySample { inner: attributes }
     }
 
@@ -100,7 +99,7 @@ impl PySample {
     }
 
     fn to_dict(&self, py: Python) -> PyResult<Py<PyAny>> {
-        let map: HashMap<String, Py<PyAny>> = self
+        let map: IndexMap<String, Py<PyAny>> = self
             .inner
             .iter()
             .map(|(k, v)| (k.clone(), v.clone_ref(py)))

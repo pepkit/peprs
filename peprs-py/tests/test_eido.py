@@ -48,6 +48,14 @@ class TestProjectValidation:
         lane = error.value.errors_by_type["type_mismatch"][0]
         assert len(lane["sample_names"]) == 8
 
+    def test_empty_top_level_tangible(self):
+        """Files listed under the samples are still left to `validate_input_files`."""
+        samples = [{"sample_name": "s1", "reads": "/not/here.fq"}]
+        project = Project.from_dict({"config": {}, "samples": samples})
+        items = {"properties": {"reads": {"type": "string"}}, "tangible": ["reads"]}
+        schema = {"properties": {"samples": {"type": "array", "items": items}}}
+        validate_project(project=project, schema={**schema, "tangible": []})
+
 
 class TestSampleValidation:
     def test_validate_works(self, eido_project_object, schema_samples_file_path):

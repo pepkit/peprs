@@ -572,10 +572,21 @@ impl Project {
             .filter(|(_, ids)| id.as_ref().is_some_and(|id| ids.contains(id)))
             .map(|(table, _)| table)
             .collect();
-        let derived = self
+        let modifiers = self
             .config
             .as_ref()
-            .and_then(|config| config.sample_modifiers.as_ref()?.derive.as_ref());
+            .and_then(|config| config.sample_modifiers.as_ref());
+        let derived = modifiers.and_then(|modifiers| modifiers.derive.as_ref());
+        let duplicated = modifiers.and_then(|modifiers| modifiers.duplicate.as_ref());
+        let is_wrapped = |name: &String| {
+            self.mixed_columns.contains(name)
+                || self.wrapped_columns.contains(name)
+                || duplicated.is_some_and(|pairs| {
+                    pairs
+                        .iter()
+                        .any(|(old, new)| new == name && self.mixed_columns.contains(old))
+                })
+        };
         let from_subsamples = |name: &String| {
             !derived.is_some_and(|rule| rule.attributes.contains(name))
                 && (name == DEFAULT_SUBSAMPLE_TABLE_INDEX
@@ -587,11 +598,7 @@ impl Project {
                 AnyValue::List(items) if from_subsamples(&name) => {
                     AnyValue::List(items.drop_nulls())
                 }
-                AnyValue::List(items)
-                    if items.len() == 1
-                        && (self.mixed_columns.contains(&name)
-                            || self.wrapped_columns.contains(&name)) =>
-                {
+                AnyValue::List(items) if items.len() == 1 && is_wrapped(&name) => {
                     items.iter().next().unwrap().into_static()
                 }
                 other => other,
@@ -1548,7 +1555,8 @@ impl Project {
                 continue;
             }
 
-            let mut subsample_df = subsample_df.clone();
+            // a new index column may still hold numbers
+            let mut subsample_df = cast_to_text(subsample_df.clone(), sample_table_index)?;
             if !typed {
                 let text = dtype_col(&DataType::String).as_selector().as_expr();
                 let blank_to_null = when(text.clone().neq(lit("")))
@@ -2165,14 +2173,14 @@ mod tests {
     #[rstest]
     fn reprocess_applies_config_change(basic_pep: &'static str) {
         use crate::config::SampleModifiers;
-        use std::collections::HashMap;
+        use indexmap::IndexMap;
 
         let mut proj = Project::from_config(basic_pep).build().unwrap();
         // basic pep has no `read_type` column before any modifier is applied
         assert!(proj.samples.column("read_type").is_err());
 
         // add an APPEND modifier to the in-memory config, then reprocess
-        let mut append = HashMap::new();
+        let mut append = IndexMap::new();
         append.insert("read_type".to_string(), json!("SINGLE"));
         proj.config.as_mut().unwrap().sample_modifiers = Some(SampleModifiers {
             remove: None,
@@ -2784,6 +2792,25 @@ mod tests {
         );
         assert_eq!(expanded[1]["file"], json!(path("b_1.txt")));
         assert_eq!(expanded[2]["file"], json!(path("c_*.txt")));
+    }
+
+    #[test]
+    fn reprocess_with_a_new_numeric_index() {
+        let files = [
+            (
+                "config.yaml",
+                "sample_table: samples.csv\nsubsample_table: reads.csv\n",
+            ),
+            ("samples.csv", "sample_name,id\na,1\nb,2\n"),
+            ("reads.csv", "sample_name,id,read\na,1,r1\na,1,r2\n"),
+        ];
+        let mut proj = temp_pep("new_index", &files).1.build().unwrap();
+        let config = proj.config.as_mut().unwrap();
+        config
+            .set_raw_field("sample_table_index", json!("id"))
+            .unwrap();
+        proj.reprocess().unwrap();
+        assert_eq!(samples_as_json(&proj)[0]["read"], json!(["r1", "r2"]));
     }
 
     #[test]

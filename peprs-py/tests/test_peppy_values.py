@@ -67,6 +67,18 @@ def test_lists_of_one_item():
     assert project.to_dict(raw=True)["samples"] == samples
 
 
+def test_duplicate_runs_in_order():
+    samples = [
+        {"sample_name": "s1", "a": ["1", "2"], "b": "old"},
+        {"sample_name": "s2", "a": "3", "b": "old"},
+    ]
+    config = {"sample_modifiers": {"duplicate": {"b": "z", "a": "b"}}}
+    pep = {"config": config, "samples": samples}
+    rows = peprs.Project.from_dict(pep, typed=False).to_dict()["samples"]
+    assert [row["z"] for row in rows] == ["old", "old"]
+    assert [row["b"] for row in rows] == [["1", "2"], "3"]
+
+
 def test_numeric_sample_names(tmp_path):
     table = tmp_path / "samples.tsv"
     table.write_text("sample_name\tlane\n1\t3\n2\t4\n")

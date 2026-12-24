@@ -7,6 +7,11 @@ name: Build and publish wheels and sdist to PyPI
 
 on:
   workflow_dispatch:
+    inputs:
+      publish:
+        description: 'Publish to PyPI. Leave unchecked to only build the wheels'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -106,6 +111,7 @@ jobs:
 
   release:
     name: Release
+    if: ${{ inputs.publish }}
     runs-on: ubuntu-latest
     environment: release
     permissions:

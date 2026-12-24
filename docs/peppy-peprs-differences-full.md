@@ -40,6 +40,6 @@ Some rows go away when the project is loaded with `typed=False`; those rows say 
 | 32 | Schema relative `imports` | resolved against the current directory, usually fails | resolved against the schema's folder (better) | – |
 | 33 | `pathlib.Path` input | fails | works (better) | – |
 | 34 | Error types | `OSError`/`ValueError` with peppy messages | different exception types and messages (e.g. `RuntimeError`, `OSError (os error 2)`) | – |
-| 35 | Missing peppy APIs | – | no `remove_samples`, `defer_samples_creation`, `==`, `copy()`, `validate_sample` by index, `validate_original_samples`, eido filters, full PEPHub client | – |
+| 35 | Missing peppy APIs | – | no `remove_samples`, `defer_samples_creation`, `copy()`, `amendments`, `config_file`, `sample_table_index`, `project[...]`, `peppy.const`, `peppy.utils`, `peppy.exceptions`, `validate_sample` by index, `validate_original_samples`, eido filters, full PEPHub client | – |
 | 36 | Dependencies | pandas required | polars + `pyarrow>=24`; pandas optional (without it, `to_pandas()` gives an unclear `AttributeError`) | partly ("Why" section) |
 | 37 | Platforms | pure Python, installs anywhere | wheels for x86_64 and, after 0.3.0, ARM and Alpine (musl). Linux needs glibc 2.28 or newer, because `pyarrow` does | – |

@@ -35,7 +35,11 @@ pub fn validate_with_schema(project: &Project, schema: &EidoSchema) -> Result<()
     }
 
     // File validation runs after schema validation passes
-    if schema.raw.get("tangible").is_some() {
+    let top_level = schema
+        .raw
+        .get("tangible")
+        .and_then(|names| names.as_array());
+    if top_level.is_some_and(|names| !names.is_empty()) {
         validate::validate_input_files(project, schema)?;
     }
 

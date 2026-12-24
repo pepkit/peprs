@@ -50,10 +50,20 @@ def test_project(config, project_class, clone):
     assert [sample["sample_name"] for sample in twin.samples] == ["zebra"]
 
 
-def test_subclass_keeps_its_attributes(config):
-    project = peppy.Project(config)
-    project.pipeline = {"name": "atac"}
-    assert pickle.loads(pickle.dumps(project)).pipeline == {"name": "atac"}
+class PipelineProject(peppy.Project):
+    """A subclass with its own arguments, as looper has."""
+
+    def __init__(self, pipeline, cfg=None, **kwargs):
+        super().__init__(cfg=cfg)
+        self.pipeline = pipeline
+
+
+def test_subclass_with_its_own_arguments(config):
+    project = PipelineProject("atac", cfg=config, extra=1)
+    assert [sample["sample_name"] for sample in project.samples] == ["001", "002"]
+    twin = pickle.loads(pickle.dumps(project))
+    assert twin == project
+    assert twin.pipeline == "atac"
 
 
 def test_sample(config):

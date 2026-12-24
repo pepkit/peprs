@@ -19,6 +19,7 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 ### Fixed:
 - `validate_input_files` checks the `tangible` and `files` attributes listed under `properties.samples.items`, where the eido specification puts them. `validate_project` still checks files only for a `tangible` list at the top level of the schema.
 - An `imply` rule that changes the attribute its own `if` tests now sets every value in `then`.
+- `duplicate`, `append` and `imply` add attributes in the order the config lists them, so chained `duplicate` rules give the same result every time. A `Sample` keeps its attributes in column order.
 - `from_dict` accepts a column that holds a list for some samples and a single value for others, and columns that first appear or change type after row 100.
 - A `derive` source naming a column the table lacks keeps `{name}` in the text instead of failing.
 - These configs now load: no `pep_version`, a numeric `description`, `sample_modifiers` without a `sample_table`, `append` and `imply` with a list, number or boolean, and `remove`, `duplicate` or `derive` naming a missing column.

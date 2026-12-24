@@ -34,15 +34,21 @@ def _rows(table):
 
 
 class Project(peprs.Project):
-    def __new__(
-        cls,
+    # The project is loaded in __init__, as in peppy, so that a subclass can take its own
+    # arguments and pass peppy's on to super().__init__().
+    def __new__(cls, *args, **kwargs):
+        return super().__new__(cls, typed=False, expand_globs=True)
+
+    def __init__(
+        self,
         cfg=None,
         amendments=None,
         sample_table_index=None,
         subsample_table_index=None,
     ):
-        return super().__new__(
-            cls,
+        if cfg is None:
+            return
+        loaded = peprs.Project(
             cfg,
             _as_list(amendments),
             sample_table_index,
@@ -50,6 +56,7 @@ class Project(peprs.Project):
             typed=False,
             expand_globs=True,
         )
+        self.__setstate__(loaded.__getstate__())
 
     @classmethod
     def from_dict(cls, pep_dictionary):
@@ -79,8 +86,12 @@ class Project(peprs.Project):
 
         import pandas as pd
 
+        samples = pd.DataFrame(pep["samples"])
+        names = samples.get(self.sample_name_colname)
+        if names is not None and names.is_unique:
+            samples.index = names
         return {
-            "_sample_dict": pd.DataFrame(pep["samples"]).to_dict(orient),
+            "_sample_dict": samples.to_dict(orient),
             "_config": pep["config"],
             "_subsample_list": [
                 pd.DataFrame(sub).to_dict(orient) for sub in pep.get("subsamples", [])
