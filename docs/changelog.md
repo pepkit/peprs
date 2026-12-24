@@ -2,6 +2,16 @@
 
 This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html) and [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) format.
 
+## [Unreleased]
+### Added:
+- `typed=False` for `Project(...)` and `from_dict` gives the sample values peppy gives: cells stay text, blank cells are empty text, and single values are not wrapped in lists.
+- `expand_globs=True` for `Project(...)` expands `*` and `[` in derived paths to the matching files.
+
+### Fixed:
+- `from_dict` accepts a column that holds a list for some samples and a single value for others, and columns that first appear or change type after row 100.
+- A `derive` source naming a column the table lacks keeps `{name}` in the text instead of failing.
+- These configs now load: no `pep_version`, a numeric `description`, `sample_modifiers` without a `sample_table`, `append` with a list or number, `imply` with a number, and `remove`, `duplicate` or `derive` naming a missing column.
+
 ## [0.3.0] - 2026-11-23
 ### Added:
 - `Project(path)` now falls back to loading `path` as a PEPHub registry (e.g. `"namespace/name:tag"`) when it is not a local YAML/CSV file.

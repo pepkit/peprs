@@ -123,7 +123,9 @@ impl PySamplesIter {
             return Ok(None);
         }
 
-        let sample_result = Sample::from_dataframe_row(&project.inner.samples, self.index);
+        let sample_result = project
+            .inner
+            .read_sample(&project.inner.samples, self.index);
         self.index += 1;
 
         match sample_result {
@@ -141,7 +143,9 @@ impl PySamplesIter {
                 "sample index out of range",
             ));
         }
-        let sample = Sample::from_dataframe_row(&project.inner.samples, idx as usize)
+        let sample = project
+            .inner
+            .read_sample(&project.inner.samples, idx as usize)
             .map_err(|e| PyRuntimeError::new_err(e.to_string()))?;
         Ok(sample_to_pysample(py, &sample))
     }

@@ -117,6 +117,9 @@ class Project:
         amendments: Optional[List[str]] = None,
         sample_table_index: Optional[str] = None,
         subsample_table_index: Optional[List[str]] = None,
+        *,
+        typed: bool = True,
+        expand_globs: bool = False,
     ) -> None:
         """
         Create a new Project from a YAML config, CSV file path, or PEPhub registry path.
@@ -128,6 +131,13 @@ class Project:
         :param amendments: list of amendment names to activate
         :param sample_table_index: column name to use as the sample index
         :param subsample_table_index: column names for subsample table indices
+        :param typed: pass ``False`` to get the sample values peppy gives: cells
+            stay text (``"007"``, not ``7``), blank cells are ``""``, attributes a
+            sample does not have are left out, and single values are not wrapped
+            in lists
+        :param expand_globs: expand ``*`` and ``[`` in derived paths to the
+            matching files. Keep this off for PEPs you do not trust: a source such
+            as ``/etc/*`` puts the names of local files into the samples
         """
         ...
 
@@ -158,13 +168,17 @@ class Project:
         ...
 
     @classmethod
-    def from_dict(cls, pep_dictionary: Dict[str, Any]) -> "Project":
+    def from_dict(
+        cls, pep_dictionary: Dict[str, Any], *, typed: bool = True
+    ) -> "Project":
         """Create a Project from a Python dict.
 
         :param pep_dictionary: dict with keys "config", "samples", and optionally "subsamples".
             "config" should be a dict of project config.
             "samples" should be a list of sample dicts.
             "subsamples" should be a list of lists of subsample dicts.
+        :param typed: see :class:`Project`. Values keep the types they have in the
+            dict either way
         """
         ...
 

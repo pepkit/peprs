@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
 use pephub_client::api::Api;
@@ -10,7 +10,7 @@ use polars::prelude::JsonReader;
 use polars::prelude::*;
 use pyo3::exceptions::{PyDeprecationWarning, PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
-use pyo3::types::{PyDict, PyType};
+use pyo3::types::{PyDict, PyList, PyType};
 use pyo3_polars::PyDataFrame;
 use pythonize::{depythonize, pythonize};
 use serde_json::Value;
@@ -19,6 +19,7 @@ use std::io::Cursor;
 use crate::config::PyConfig;
 use crate::error::PeprsCoreError;
 use crate::samples::{sample_to_pysample, PySample, PySamplesIter};
+use crate::utils::anyvalue_to_pyobject;
 
 ///
 /// Python-exposed PEP project, wrapping a [`Project`] from peprs-core.
@@ -44,18 +45,26 @@ impl PyProject {
     ///   PepHub registry path. Accepts a `str` or any `os.PathLike` (e.g.
     ///   `pathlib.Path`).
     ///
+    /// * `typed` - Pass `False` to get the sample values peppy gives: cells stay
+    ///   text (`"007"`, not `7`), blank cells are `""`, attributes a sample does
+    ///   not have are left out, and single values are not wrapped in lists.
+    /// * `expand_globs` - Expand `*` and `[` in derived paths to the matching
+    ///   files. Keep this off for PEPs you do not trust.
+    ///
     /// # Returns
     ///
     /// A new `PyProject`, or an error if the file format is unsupported and the
     /// path could not be loaded from PepHub.
     ///
     #[new]
-    #[pyo3(signature = (path, amendments=None, sample_table_index=None, subsample_table_index=None))]
+    #[pyo3(signature = (path, amendments=None, sample_table_index=None, subsample_table_index=None, *, typed=true, expand_globs=false))]
     pub fn py_new(
         path: PathBuf,
         amendments: Option<Vec<String>>,
         sample_table_index: Option<String>,
         subsample_table_index: Option<Vec<String>>,
+        typed: bool,
+        expand_globs: bool,
     ) -> Result<Self, PeprsCoreError> {
         let path_str = path.to_string_lossy();
         let mut builder = if path_str.ends_with(".yaml") || path_str.ends_with(".yml") {
@@ -63,7 +72,7 @@ impl PyProject {
         } else if path_str.ends_with(".csv") {
             Project::from_csv(&path)?
         } else {
-            return load_from_pephub(&path_str).map_err(|_| {
+            return load_from_pephub(&path_str, typed, expand_globs).map_err(|_| {
                 PeprsCoreError::from(peprs_core::error::Error::InvalidFormat(
                     "Input file must be yaml, csv, or PEPhub path.".to_string(),
                 ))
@@ -80,7 +89,10 @@ impl PyProject {
             builder = builder.with_subsample_table_index(subsample_table_index);
         }
 
-        let inner = builder.build()?;
+        let inner = builder
+            .with_typed(typed)
+            .with_expand_globs(expand_globs)
+            .build()?;
         Ok(PyProject { inner })
     }
 
@@ -184,17 +196,18 @@ impl PyProject {
     /// # Arguments
     ///
     /// * `pep_dictionary` - A Python dict with keys `"config"`, `"samples"`, and optionally `"subsamples"`.
-    /// * `py` - The Python GIL token.
+    /// * `typed` - See the constructor. Values keep the types they have in the dict either way.
     ///
     /// # Returns
     ///
     /// A new `PyProject`.
     ///
     #[classmethod]
+    #[pyo3(signature = (pep_dictionary, *, typed=true))]
     pub fn from_dict(
         _cls: &Bound<'_, PyType>,
         pep_dictionary: &Bound<'_, PyDict>,
-        py: Python<'_>,
+        typed: bool,
     ) -> PyResult<Self> {
         // 1. Config
         let config_obj = pep_dictionary
@@ -210,18 +223,14 @@ impl PyProject {
         let samples_obj = pep_dictionary
             .get_item("samples")?
             .ok_or_else(|| PyValueError::new_err("Missing 'samples' key"))?;
-        let pl = py.import("polars")?;
-        let py_df = pl.call_method1("DataFrame", (samples_obj,))?;
-        let samples_df: DataFrame = py_df.extract::<PyDataFrame>()?.0;
+        let samples_df = rows_to_dataframe(&samples_obj)?;
 
         // 3. Subsamples
         let subsamples = match pep_dictionary.get_item("subsamples")? {
             Some(subs_list) if !subs_list.is_none() => {
                 let mut dfs = Vec::new();
                 for sub_item in subs_list.try_iter()? {
-                    let sub_item = sub_item?;
-                    let py_sub_df = pl.call_method1("DataFrame", (&sub_item,))?;
-                    dfs.push(py_sub_df.extract::<PyDataFrame>()?.0);
+                    dfs.push(rows_to_dataframe(&sub_item?)?);
                 }
                 Some(dfs)
             }
@@ -230,6 +239,7 @@ impl PyProject {
 
         // 4. Build
         let inner = Project::from_memory(config, samples_df, subsamples)
+            .with_typed(typed)
             .build()
             .map_err(|e| PyRuntimeError::new_err(e.to_string()))?;
         Ok(PyProject { inner })
@@ -249,7 +259,7 @@ impl PyProject {
     #[classmethod]
     #[pyo3(signature = (registry))]
     pub fn from_pephub(_cls: &Bound<'_, PyType>, registry: String) -> Result<Self, PeprsCoreError> {
-        load_from_pephub(&registry)
+        load_from_pephub(&registry, true, false)
     }
 
     ///
@@ -289,7 +299,10 @@ impl PyProject {
             // --- samples (via Python polars .to_dict) ---
             let py_df = PyDataFrame(self.inner.samples_raw.clone());
             let py_df_bound = py_df.into_pyobject(py)?;
-            if by_sample == true {
+            if by_sample && !self.inner.typed {
+                let samples = untyped_rows(py, &self.inner, &self.inner.samples_raw)?;
+                project_dict.insert("samples".to_string(), samples);
+            } else if by_sample == true {
                 let samples_dict = py_df_bound.call_method("to_dicts", (), None)?;
                 project_dict.insert("samples".to_string(), samples_dict.unbind());
             } else {
@@ -324,7 +337,10 @@ impl PyProject {
             let py_df = PyDataFrame(self.inner.samples.clone());
             let py_df_bound = py_df.into_pyobject(py)?;
 
-            if by_sample == true {
+            if by_sample && !self.inner.typed {
+                let samples = untyped_rows(py, &self.inner, &self.inner.samples)?;
+                project_dict.insert("samples".to_string(), samples);
+            } else if by_sample == true {
                 let samples_dict = py_df_bound.call_method("to_dicts", (), None)?;
                 project_dict.insert("samples".to_string(), samples_dict.unbind());
             } else {
@@ -838,13 +854,76 @@ impl PyProject {
     }
 }
 
+/// Build a DataFrame from a list of row dicts (or a dict of columns), using every
+/// row to find the column types. A column holding a list in some rows and a single
+/// value in others becomes a list column.
+fn rows_to_dataframe(rows: &Bound<'_, PyAny>) -> PyResult<DataFrame> {
+    let py = rows.py();
+    let mut table = rows.clone();
+    if let Ok(row_list) = rows.cast::<PyList>() {
+        let mut list_columns = HashSet::new();
+        for row in row_list.iter() {
+            for (key, value) in row.cast::<PyDict>()?.iter() {
+                if value.is_instance_of::<PyList>() {
+                    list_columns.insert(key.extract::<String>()?);
+                }
+            }
+        }
+        if !list_columns.is_empty() {
+            let wrapped = PyList::empty(py);
+            for row in row_list.iter() {
+                let row = row.cast::<PyDict>()?.copy()?;
+                for column in &list_columns {
+                    if let Some(value) = row.get_item(column)? {
+                        if !value.is_none() && !value.is_instance_of::<PyList>() {
+                            row.set_item(column, PyList::new(py, [value])?)?;
+                        }
+                    }
+                }
+                wrapped.append(row)?;
+            }
+            table = wrapped.into_any();
+        }
+    }
+
+    let kwargs = PyDict::new(py);
+    kwargs.set_item("infer_schema_length", py.None())?;
+    kwargs.set_item("strict", false)?;
+    let df = py
+        .import("polars")?
+        .call_method("DataFrame", (table,), Some(&kwargs))?;
+    Ok(df.extract::<PyDataFrame>()?.0)
+}
+
+/// The rows of `table` as dicts, for a project built with `typed=False`.
+fn untyped_rows(py: Python<'_>, project: &Project, table: &DataFrame) -> PyResult<Py<PyAny>> {
+    let rows = PyList::empty(py);
+    for row in 0..table.height() {
+        let sample = project
+            .read_sample(table, row)
+            .map_err(|e| PyRuntimeError::new_err(e.to_string()))?;
+        let dict = PyDict::new(py);
+        for name in table.get_column_names() {
+            if let Some(value) = sample.get(name.as_str()) {
+                dict.set_item(name.as_str(), anyvalue_to_pyobject(py, value))?;
+            }
+        }
+        rows.append(dict)?;
+    }
+    Ok(rows.into_any().unbind())
+}
+
 ///
 /// Load a Project from a PepHub registry path.
 ///
 /// Shared by [`PyProject::from_pephub`] and the `py_new` constructor (as a
 /// fallback when the given path is not a local YAML/CSV file).
 ///
-fn load_from_pephub(registry: &str) -> Result<PyProject, PeprsCoreError> {
+fn load_from_pephub(
+    registry: &str,
+    typed: bool,
+    expand_globs: bool,
+) -> Result<PyProject, PeprsCoreError> {
     let pephub = Api::new().map_err(|e| {
         peprs_core::error::Error::Processing(format!("Failed to create PepHub client: {}", e))
     })?;
@@ -902,7 +981,10 @@ fn load_from_pephub(registry: &str) -> Result<PyProject, PeprsCoreError> {
     };
 
     // Build the project
-    let inner = Project::from_memory(config, samples_df, subsamples).build()?;
+    let inner = Project::from_memory(config, samples_df, subsamples)
+        .with_typed(typed)
+        .with_expand_globs(expand_globs)
+        .build()?;
     Ok(PyProject { inner })
 }
 
