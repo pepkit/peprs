@@ -2,7 +2,7 @@
 
 This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html) and [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) format.
 
-## [Unreleased]
+## [0.4.0] - 2026-12-24
 ### Added:
 - `typed=False` for `Project(...)` and `from_dict` gives the sample values peppy gives: cells stay text, blank cells are empty text, and single values are not wrapped in lists.
 - `expand_globs=True` for `Project(...)` expands `*` and `[` in derived paths to the matching files. `from_dict` takes it too.
