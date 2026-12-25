@@ -2,14 +2,13 @@ use std::path::Path;
 
 use peprs_core::project::Project;
 use peprs_core::utils::any_value_to_json;
-use polars_jsonschema_bridge::schema_to_polars_fields;
 use serde_json::Value;
 use tracing::warn;
 
 use crate::error::{EidoError, MissingFile, Result, ValidationError};
 use crate::schema::EidoSchema;
 
-/// Validate samples against the schema using a structural pre-check (polars-jsonschema-bridge)
+/// Validate samples against the schema using a structural pre-check
 /// followed by per-sample JSON Schema validation.
 pub fn validate_samples(project: &Project, schema: &EidoSchema) -> Result<()> {
     let mut errors = Vec::new();
@@ -29,7 +28,7 @@ pub fn validate_samples(project: &Project, schema: &EidoSchema) -> Result<()> {
         };
     };
 
-    // Strategy B: Structural pre-check via polars-jsonschema-bridge
+    // Strategy B: Structural pre-check
     if let Err(structural_errors) = structural_precheck(project, sample_schema) {
         errors.extend(structural_errors);
     }
@@ -390,7 +389,7 @@ fn navigate_json_pointer<'a>(root: &'a Value, pointer: &str) -> Option<&'a Value
     Some(current)
 }
 
-/// Structural pre-check: compare DataFrame schema against JSON Schema using polars-jsonschema-bridge.
+/// Structural pre-check: compare DataFrame schema against JSON Schema.
 fn structural_precheck(
     project: &Project,
     sample_schema: &Value,
@@ -399,25 +398,17 @@ fn structural_precheck(
         return Ok(());
     };
 
-    // Build a minimal JSON Schema object to pass to schema_to_polars_fields
-    let schema_for_bridge = serde_json::json!({
-        "type": "object",
-        "properties": unwrap_any_of_properties(properties),
-    });
-
-    let expected_fields = match schema_to_polars_fields(
-        &schema_for_bridge,
-        polars_jsonschema_bridge::SchemaFormat::JsonSchema,
-        false,
-    ) {
-        Ok(fields) => fields,
-        Err(e) => {
-            // If the bridge can't parse it, skip structural check — per-sample validation
-            // will still catch issues.
-            warn!(error = %e, "polars-jsonschema-bridge could not parse schema, skipping structural pre-check");
-            return Ok(());
+    let mut expected_fields = Vec::new();
+    if let Some(properties) = unwrap_any_of_properties(properties).as_object() {
+        for (name, property) in properties {
+            let Some(dtype) = expected_dtype(property) else {
+                // Per-sample validation will still catch issues.
+                warn!(property = %name, "unknown type in schema, skipping structural pre-check");
+                return Ok(());
+            };
+            expected_fields.push((name.clone(), dtype));
         }
-    };
+    }
 
     let df_schema = project.samples.schema();
     let mut errors = Vec::new();
@@ -483,8 +474,36 @@ fn unwrap_any_of_properties(properties: &Value) -> Value {
     Value::Object(result)
 }
 
-/// Check if a Polars DataType is compatible with an expected type string from polars-jsonschema-bridge.
-/// The bridge returns strings like "Int64", "Float64", "String", "Boolean", etc.
+/// Name the Polars type a JSON Schema property describes, such as `Int64` or `List[String]`.
+/// A property without a single type counts as text. `None` means the type is not a JSON
+/// Schema type.
+fn expected_dtype(property: &Value) -> Option<String> {
+    let dtype = match property.get("type").and_then(Value::as_str) {
+        None | Some("string") => "String".to_string(),
+        Some("integer") => "Int64".to_string(),
+        Some("number") => "Float64".to_string(),
+        Some("boolean") => "Boolean".to_string(),
+        Some("null") => "Null".to_string(),
+        Some("array") => match property.get("items") {
+            Some(items) => format!("List[{}]", expected_dtype(items)?),
+            None => "List".to_string(),
+        },
+        Some("object") => match property.get("properties").and_then(Value::as_object) {
+            Some(fields) => {
+                let fields = fields
+                    .iter()
+                    .map(|(name, field)| Some(format!("{name}:{}", expected_dtype(field)?)))
+                    .collect::<Option<Vec<_>>>()?;
+                format!("Struct[{}]", fields.join(","))
+            }
+            None => "Struct".to_string(),
+        },
+        Some(_) => return None,
+    };
+    Some(dtype)
+}
+
+/// Check if a Polars DataType is compatible with a type named by [`expected_dtype`].
 /// We're lenient: e.g., any integer type is compatible with "Int64", String is always compatible.
 fn dtype_str_compatible(actual: &polars::prelude::DataType, expected_str: &str) -> bool {
     use polars::prelude::DataType;
@@ -499,7 +518,7 @@ fn dtype_str_compatible(actual: &polars::prelude::DataType, expected_str: &str) 
         return true;
     }
 
-    // List types: Polars Debug prints List(T) but the bridge returns List[T]
+    // List types: Polars Debug prints List(T) but `expected_dtype` gives List[T]
     if let DataType::List(inner) = actual {
         if let Some(inner_expected) = expected_str
             .strip_prefix("List[")
