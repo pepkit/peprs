@@ -1,106 +1,61 @@
-<h1 align="center">
-<img src="docs/img/peprs_logo.svg" alt="peprs logo" height="100px">
-</h1>
+<p align="center">
+<img src="https://raw.githubusercontent.com/pepkit/peprs/refs/heads/main/docs/img/peprs_logo.svg" alt="peprs" class="img-header"/>
+</p>
 
-`peprs` - A spicy 🌶️ library for managing biological sample metadata to enable reproducible and scalable bioinformatics
+<p align="center">
+<a href="https://pep.databio.org"><img src="https://pepkit.github.io/img/PEP-compatible-green.svg" alt="PEP compatible"/></a>
+<a href="https://crates.io/crates/peprs"><img src="https://img.shields.io/crates/v/peprs?logo=rust" alt="crates.io"/></a>
+<a href="https://pypi.org/project/peprs"><img src="https://img.shields.io/pypi/v/peprs?logo=pypi&logoColor=white" alt="PyPI"/></a>
+<a href="https://www.npmjs.com/package/@databio/peprs"><img src="https://img.shields.io/npm/v/@databio/peprs?logo=npm" alt="npm"/></a>
+<a href="https://github.com/pepkit/peprs"><img src="https://img.shields.io/badge/source-github-354a75?logo=github" alt="GitHub source code"/></a>
+</p>
 
+<b>peprs</b> is a spicy 🌶️ library for managing biological sample metadata to enable reproducible and scalable bioinformatics.
 Don't let sample metadata parsing bottleneck your pipelines!
 
-## About this project
+## What is peprs?
 
-`peprs` is a rust implementation of the [PEP specification](https://pep.databio.org/) and expanded ecosystem. In short, PEP is a framework for managing biological sample metadata. PEP is a **community driven** effort to create a **fast**, **reliable**, **reusable**, and **scalable** library for handling biological sample metadata.
+`peprs` is a Rust implementation of the [PEP specification](https://pep.databio.org/spec/specification/) and its expanded ecosystem.
+In short, PEP is a framework for managing biological sample metadata: you describe your project with a familiar **YAML + CSV** format,
+and `peprs` loads it, applies sample modifiers and amendments, and gives you a ready-to-use table of samples.
 
-PEP and its ecosystem is developed and maintained by the [Databio](https://databio.org) team. As a challenge and learning experience, we have been rewriting the core components of the PEP ecosystem in Rust for performance and reliability.
-
-We are starting with the core PEP specification for metadata management and will expand to include the full ecosystem (looper, pephub-client, pipestat). The core PEP specification is implemented in the `peprs-core` crate. The Python bindings are implemented in the `peprs-py` crate.
+PEP is a **community driven** effort to create a **fast**, **reliable**, **reusable**, and **scalable** library for handling biological sample metadata.
+The PEP ecosystem is developed and maintained by the [Databio](https://databio.org) team.
+`peprs` is a rewrite of [peppy](https://pep.databio.org/peppy/) and [pepr](https://github.com/pepkit/pepr) in Rust, for performance and reliability.
 
 ### 📦 Modules
 
-- **[peprs-core](peprs-core/)** — Core library implementing the PEP specification. With core module user can create pep objects and do all kind of manipulations.
-- **[peprs-eido](peprs-eido/)** — Schema-based validation of PEP projects against JSON schemas with eido-specific extensions (imports, tangible file checks).
-- **[peprs-cli](peprs-cli/)** — Command-line interface with `inspect`, `validate`, and `convert` subcommands.
-- **[peprs-py](peprs-py/)** — Python bindings via PyO3. Exposes the `Project` class with full Polars/Pandas DataFrame interoperability.
-- **[pephub-client](pephub-client/)** — Work in progress
+`peprs` is split into several crates:
+
+- **[peprs-core](https://github.com/pepkit/peprs/tree/main/peprs-core)**: the core library implementing the PEP specification. Create PEP objects and manipulate them.
+- **[peprs-eido](https://github.com/pepkit/peprs/tree/main/peprs-eido)**: schema-based validation of PEPs against JSON schemas, with [eido](/eido/)-specific extensions (imports, tangible file checks).
+- **[peprs-cli](https://github.com/pepkit/peprs/tree/main/peprs-cli)**: a command-line interface with `inspect`, `validate`, and `convert` subcommands.
+- **[peprs-py](https://github.com/pepkit/peprs/tree/main/peprs-py)**: Python bindings, exposing the `Project` class with Polars and Pandas DataFrame interoperability.
+- **[peprs-wasm](https://github.com/pepkit/peprs/tree/main/peprs-wasm)**: WebAssembly bindings.
+- **[pephub-client](https://github.com/pepkit/peprs/tree/main/pephub-client)**: a client for [PEPHub](https://pephub.databio.org) (work in progress).
+
+## 🌶️ Why peprs?
+
+1. **Your metadata lives outside your project data** Describe a project once in YAML + CSV; every tool and pipeline reads the same files instead of creating separate spreadsheets for each pipeline.
+2. **Short tables, smart config.** Sample modifiers derive file paths, imply attributes, and merge subsample tables, so you don't have ever to hard-code paths in your CSV for each sample separately.
+3. **Incorrect metadata is caught early.** Validate your Project metadata against an eido schema or a Pydantic model before running your pipeline: `peprs validate project_config.yaml -s schema.yaml`.
+4. **Share projects through PEPHub.** Load any public project by its registry path: `peprs.Project("databio/example:default")`.
+5. **It's fast.** Written in Rust on top of Polars, `peprs` processes millions of samples in seconds.
+6. **Multilanguage.** The same engine runs from Python, Rust, CLI, and JavaScript (WebAssembly), and gives you processed samples as Polars, Pandas dataframes, or other popular formats `project.to_polars()` or `project.to_pandas()`.
+
 
 ## ⚙️ Installation
 
-### Python (recommended)
+Install the Python package (it also installs the `peprs` command):
 
-```bash
-pip install peprs
-```
-
-or with `uv`
 ```bash
 uv pip install peprs
 ```
 
-### Python (from source)
+Full installation guide - **[⚙️ Installation guide](docs/installation.md)**
 
-To build and install the Python package from source (requires [maturin](https://www.maturin.rs/) and Rust toolchain):
 
-```bash
-git clone https://github.com/pepkit/peprs.git
-cd peprs/peprs-py
-maturin develop
-```
-
-### Rust
-
-Add to your `Cargo.toml`:
-
-```toml
-[dependencies]
-peprs-core = { git = "https://github.com/pepkit/peprs" }
-```
-
-### CLI
-
-Prebuilt binaries are published to [GitHub Releases](https://github.com/khoroshevskyi/peprs/releases) for Linux, macOS, Windows, and FreeBSD (x86_64 and aarch64).
-
-#### Using `ubi` (cross-platform, no Rust required)
-
-[`ubi`](https://github.com/houseabsolute/ubi) auto-detects your platform, downloads the right archive, and installs `peprs`:
-
-```bash
-ubi --project khoroshevskyi/peprs --in ~/.local/bin
-```
-
-#### Using `cargo-binstall`
-
-```bash
-cargo binstall peprs-cli
-```
-
-#### Manual download
-
-Grab the archive for your platform from the [releases page](https://github.com/khoroshevskyi/peprs/releases/latest), extract it, and place the `peprs` binary on your `PATH`. For example on Linux x86_64:
-
-```bash
-curl -L https://github.com/khoroshevskyi/peprs/releases/latest/download/peprs-Linux-x86_64-musl.tar.gz \
-  | tar xz -C ~/.local/bin/
-```
-
-#### From source
-
-```bash
-cargo install --path peprs-cli
-```
-
-#### Using Python
-
-```bash
-pip install peprs
-```
-
-## 🔧 Environment Variables
-
-| Variable | Default | Description |
-|---|---|---|
-| `PH_HOME` | `~/.pephubclient/` | Directory where the PEPHub auth cache (`jwt.toml`) is stored. |
-| `PEPHUB_BASE_URL` | `https://pephub-api.databio.org` | Overrides the PEPHub API endpoint used for login and `Project.from_pephub(...)`. |
-
-## 🐍 Quick Python example
+## 🐍 Quick start
 
 > 💡 Ready-to-run example PEPs live in [`example-peps/`](example-peps/) and example eido schemas live in [`example_schemas/`](example_schemas/). The snippets below use placeholder paths -> swap in a file from those folders (paths or urls) to try them out.
 
@@ -199,9 +154,18 @@ except Exception as e:
     print(f"{e}")
 ```
 
+For more, see the **[🧭 how-to guides](https://pep.databio.org/peprs/howto-load/)**: loading, converting, editing, and validating projects in Python, Rust, JavaScript, and the CLI, and using `peprs` in Snakemake.
+
+## 🔧 Environment Variables
+
+| Variable | Default | Description |
+|---|---|---|
+| `PH_HOME` | `~/.pephubclient/` | Directory where the PEPHub auth cache (`jwt.toml`) is stored. |
+| `PEPHUB_BASE_URL` | `https://pephub-api.databio.org` | Overrides the PEPHub API endpoint used for login and `Project.from_pephub(...)`. |
+
 ## 🖥️ CLI examples
 
-Once the [`peprs` CLI](#cli) is installed, you can work with PEPs straight from the terminal.
+Once the `peprs` CLI is installed (see the [installation guide](docs/installation.md)), you can work with PEPs straight from the terminal.
 
 ### Inspect a PEP
 
@@ -258,6 +222,17 @@ Comparison of **peppy** (pure Python) vs **peprs** (Rust bindings). Averaged ove
 | peppy | 0.004 | 0.006 | 0.017 | 0.070 | 0.166 | 0.685 | 1.380 | 6.928 | 14.208 | 84.452 |
 | peprs | 0.012 | 0.001 | 0.002 | 0.008 | 0.008 | 0.038 | 0.079 | 0.423 | 0.794 | 4.339 |
 | **speedup** | **0.4x** | **9x** | **10x** | **9x** | **20x** | **18x** | **17x** | **16x** | **18x** | **19x** |
+
+
+## 🧪 Documentation testing
+
+Preview the docs locally (config: `mkdocs.yml`):
+
+```bash
+uvx zensical serve
+```
+
+Open http://127.0.0.1:8000/peprs/. Links to other pep.databio.org sites (`/spec/`, `/eido/`) don't work locally.
 
 
 ## 🚀 Afterword

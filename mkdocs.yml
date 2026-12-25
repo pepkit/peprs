@@ -1,0 +1,50 @@
+# Local preview of the docs only (`uvx zensical serve`).
+# The published site (pep.databio.org/peprs/) is built from docs/ and docs/docs.yml:
+# keep the nav below in sync with docs/docs.yml.
+site_name: peprs (local preview)
+site_url: http://127.0.0.1:8000/peprs/
+docs_dir: docs
+theme:
+  name: material
+  features: [content.tabs.link, content.code.copy]
+  variant: modern
+  palette:
+    - scheme: default
+      primary: indigo
+      accent: indigo
+      toggle:
+        icon: lucide/moon
+        name: Switch to dark mode
+    - scheme: slate
+      primary: indigo
+      accent: indigo
+      toggle:
+        icon: lucide/sun
+        name: Switch to light mode
+markdown_extensions:
+  - admonition
+  - pymdownx.details
+  - pymdownx.superfences
+  - pymdownx.highlight
+  - pymdownx.tabbed:
+      alternate_style: true
+  - attr_list
+  - md_in_html
+nav:
+  - 🚀 Getting started: README.md
+  - ⚙️ Installation: installation.md
+  - 🔁 Differences from peppy: migrate-from-peppy.md
+  - 🧭 How-to guides:
+    - Load a project: howto-load.md
+    - Use amendments: howto-amendments.md
+    - Convert a project: howto-convert.md
+    - Add samples: howto-add-samples.md
+    - Edit the project config: howto-edit-config.md
+    - Write an eido schema: howto-write-schema.md
+    - Validate with an eido schema: howto-validate-schema.md
+    - Validate with Pydantic: howto-validate-pydantic.md
+    - Use peprs in Snakemake: howto-snakemake.md
+    - Use PEPHub and private projects: howto-pephub.md
+  - Reference:
+    - 🦀 Rust API (docs.rs): https://docs.rs/peprs
+    - 📝 Changelog: changelog.md

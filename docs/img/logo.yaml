@@ -1,0 +1,7 @@
+name: peprs
+type: lockup
+font: Arial Rounded MT Bold  # live text in peprs_source.svg; paths in the variants
+ink_onlight: "#f29c1f"     # name is a gradient: #c03a2b -> #f29c1f -> #24ae5f
+ink_ondark: "#f29c1f"      # same gradient on dark; the mark keeps its colors too
+recolor_onlight: {}
+recolor_ondark: {}
