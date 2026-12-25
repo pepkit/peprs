@@ -1,6 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
+use crate::polars_bridge::PyDataFrame;
 use pephub_client::api::Api;
 use peprs_core::config::ProjectConfig;
 use peprs_core::consts::DEFAULT_SAMPLE_TABLE_INDEX;
@@ -11,7 +12,6 @@ use polars::prelude::*;
 use pyo3::exceptions::{PyDeprecationWarning, PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyList, PyType};
-use pyo3_polars::PyDataFrame;
 use pythonize::{depythonize, pythonize};
 use serde_json::Value;
 use std::io::Cursor;

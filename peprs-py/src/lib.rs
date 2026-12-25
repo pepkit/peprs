@@ -1,6 +1,7 @@
 pub mod config;
 pub mod eido;
 pub mod error;
+mod polars_bridge;
 pub mod project;
 pub mod samples;
 pub mod utils;
