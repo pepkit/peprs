@@ -11,7 +11,7 @@
 
 ## Python
 
-`peprs` is on [PyPI](https://pypi.org/project/peprs) and needs Python 3.10 or newer:
+`peprs` is on [PyPI](https://pypi.org/project/peprs) and needs Python 3.11 or newer:
 
 ```bash
 pip install peprs
