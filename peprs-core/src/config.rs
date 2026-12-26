@@ -2,8 +2,6 @@ use crate::error::Result;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 use std::collections::HashMap;
-
-use indexmap::IndexMap;
 use std::path::Path;
 
 ///
@@ -44,35 +42,19 @@ fn normalize_subsample_table_index(value: Value) -> Result<Option<Vec<String>>> 
     }))
 }
 
-use crate::consts::DEFAULT_PEP_VERSION;
-
-fn default_pep_version() -> String {
-    DEFAULT_PEP_VERSION.to_string()
-}
-
-///
-/// Deserialize a description, turning a number or other non-text value into text.
-///
-fn deserialize_description<'de, D>(deserializer: D) -> std::result::Result<Option<String>, D::Error>
-where
-    D: Deserializer<'de>,
-{
-    Ok(match Value::deserialize(deserializer)? {
-        Value::Null => None,
-        Value::String(text) => Some(text),
-        other => Some(other.to_string()),
-    })
-}
+use crate::consts::{
+    DEFAULT_PEP_VERSION, DESCRIPTION_KEY, NAME_KEY, PEP_VERSION_KEY, PROJECT_MODIFIERS_KEY,
+    SAMPLE_MODIFIERS_KEY, SAMPLE_TABLE_INDEX_KEY, SAMPLE_TABLE_KEY, SUBSAMPLE_TABLE_INDEX_KEY,
+    SUBSAMPLE_TABLE_KEY,
+};
 
 ///
 /// Top-level PEP project configuration parsed from a YAML file.
 ///
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct ProjectConfig {
-    #[serde(default = "default_pep_version")]
     pub pep_version: String,
     pub name: Option<String>,
-    #[serde(default, deserialize_with = "deserialize_description")]
     pub description: Option<String>,
     pub sample_table: Option<String>,
     pub subsample_table: Option<SubsampleTable>,
@@ -110,8 +92,8 @@ pub enum SubsampleTableIndex {
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct SampleModifiers {
     pub remove: Option<Vec<String>>,
-    pub append: Option<IndexMap<String, Value>>,
-    pub duplicate: Option<IndexMap<String, String>>,
+    pub append: Option<HashMap<String, String>>,
+    pub duplicate: Option<HashMap<String, String>>,
     pub imply: Option<Vec<ImplyRule>>,
     pub derive: Option<DeriveRule>,
 }
@@ -124,7 +106,7 @@ pub struct ImplyRule {
     #[serde(rename = "if")]
     pub if_condition: HashMap<String, ImplyCondition>,
     #[serde(rename = "then")]
-    pub then_action: IndexMap<String, Value>,
+    pub then_action: HashMap<String, String>,
 }
 
 ///
@@ -133,9 +115,8 @@ pub struct ImplyRule {
 #[derive(Debug, Serialize, Deserialize, Clone)]
 #[serde(untagged)]
 pub enum ImplyCondition {
-    // tried in order, and `Value` accepts a list too
-    Multiple(Vec<Value>),
-    Single(Value),
+    Single(String),
+    Multiple(Vec<String>),
 }
 
 ///
@@ -251,7 +232,7 @@ impl ProjectConfig {
 impl Default for ProjectConfig {
     fn default() -> Self {
         Self {
-            pep_version: default_pep_version(),
+            pep_version: String::from(DEFAULT_PEP_VERSION),
             name: None,
             description: None,
             sample_table: None,
@@ -273,15 +254,15 @@ impl ProjectConfig {
     ) -> Option<Value> {
         if let Some(raw) = &self.raw {
             let mut config = raw.clone();
-            config["name"] = Value::String(self.name.clone().unwrap_or_default());
-            config["description"] = Value::String(self.description.clone().unwrap_or_default());
-            config["pep_version"] = Value::String(self.pep_version.clone());
+            config[NAME_KEY] = Value::String(self.name.clone().unwrap_or_default());
+            config[DESCRIPTION_KEY] = Value::String(self.description.clone().unwrap_or_default());
+            config[PEP_VERSION_KEY] = Value::String(self.pep_version.clone());
 
             if let Some(val) = sample_table {
-                config["sample_table"] = Value::String(val.to_string());
+                config[SAMPLE_TABLE_KEY] = Value::String(val.to_string());
             }
             if let Some(val) = subsample_table {
-                config["subsample_table"] = serde_json::json!(val);
+                config[SUBSAMPLE_TABLE_KEY] = serde_json::json!(val);
             }
 
             return Some(config);
@@ -343,23 +324,25 @@ impl ProjectConfig {
         // mirror known structural keys into their typed fields so that
         // reprocessing honors edits made through this method
         match key {
-            "pep_version" => {
+            PEP_VERSION_KEY => {
                 if let Some(version) = serde_json::from_value::<Option<String>>(value.clone())? {
                     self.pep_version = version;
                 }
             }
-            "name" => self.name = serde_json::from_value(value.clone())?,
-            "description" => self.description = serde_json::from_value(value.clone())?,
-            "sample_table" => self.sample_table = serde_json::from_value(value.clone())?,
-            "subsample_table" => self.subsample_table = serde_json::from_value(value.clone())?,
-            "sample_table_index" => {
+            NAME_KEY => self.name = serde_json::from_value(value.clone())?,
+            DESCRIPTION_KEY => self.description = serde_json::from_value(value.clone())?,
+            SAMPLE_TABLE_KEY => self.sample_table = serde_json::from_value(value.clone())?,
+            SUBSAMPLE_TABLE_KEY => self.subsample_table = serde_json::from_value(value.clone())?,
+            SAMPLE_TABLE_INDEX_KEY => {
                 self.sample_table_index = serde_json::from_value(value.clone())?
             }
-            "subsample_table_index" => {
+            SUBSAMPLE_TABLE_INDEX_KEY => {
                 self.subsample_table_index = normalize_subsample_table_index(value.clone())?;
             }
-            "sample_modifiers" => self.sample_modifiers = serde_json::from_value(value.clone())?,
-            "project_modifiers" => self.project_modifiers = serde_json::from_value(value.clone())?,
+            SAMPLE_MODIFIERS_KEY => self.sample_modifiers = serde_json::from_value(value.clone())?,
+            PROJECT_MODIFIERS_KEY => {
+                self.project_modifiers = serde_json::from_value(value.clone())?
+            }
             _ => {}
         }
 
@@ -384,14 +367,14 @@ impl ProjectConfig {
             map.remove(key);
         }
         match key {
-            "name" => self.name = None,
-            "description" => self.description = None,
-            "sample_table" => self.sample_table = None,
-            "subsample_table" => self.subsample_table = None,
-            "sample_table_index" => self.sample_table_index = None,
-            "subsample_table_index" => self.subsample_table_index = None,
-            "sample_modifiers" => self.sample_modifiers = None,
-            "project_modifiers" => self.project_modifiers = None,
+            NAME_KEY => self.name = None,
+            DESCRIPTION_KEY => self.description = None,
+            SAMPLE_TABLE_KEY => self.sample_table = None,
+            SUBSAMPLE_TABLE_KEY => self.subsample_table = None,
+            SAMPLE_TABLE_INDEX_KEY => self.sample_table_index = None,
+            SUBSAMPLE_TABLE_INDEX_KEY => self.subsample_table_index = None,
+            SAMPLE_MODIFIERS_KEY => self.sample_modifiers = None,
+            PROJECT_MODIFIERS_KEY => self.project_modifiers = None,
             _ => {}
         }
     }

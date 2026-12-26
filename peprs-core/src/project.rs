@@ -1,9 +1,8 @@
-use std::collections::HashSet;
 use std::fs::File;
 use std::io::{BufReader, Write};
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
 
+use polars::polars_utils::pl_path::PlRefPath;
 use polars::prelude::*;
 use serde_json;
 use serde_yaml;
@@ -18,9 +17,9 @@ use crate::sample::{Sample, SamplesIter};
 #[cfg(feature = "zip")]
 use crate::utils::write_raw_zip_parts;
 use crate::utils::{
-    build_derive_template_expr, cast_to_text, expand_glob, extract_template_columns,
-    json_object_to_dataframe, json_to_lit, read_csv_file, resolve_csv_to_dataframe,
-    resolve_yaml_to_dataframe, write_raw_folder_parts,
+    build_derive_template_expr, extract_template_columns, json_object_to_dataframe,
+    resolve_csv_to_dataframe, resolve_yaml_to_dataframe, string_index_schema,
+    write_raw_folder_parts,
 };
 #[cfg(feature = "wdl")]
 use crate::wdl::WdlInputParsingOptions;
@@ -51,8 +50,6 @@ pub struct ProjectBuilder {
     amendments: Option<Vec<String>>,
     sample_table_index: Option<String>,
     subsample_table_index: Option<Vec<String>>,
-    typed: bool,
-    expand_globs: bool,
 }
 
 ///
@@ -68,20 +65,6 @@ pub struct Project {
 
     /// Source config path, retained so amendments can be activated by rebuilding.
     pub config_path: Option<PathBuf>,
-
-    /// See [`ProjectBuilder::with_typed`].
-    pub typed: bool,
-    /// See [`ProjectBuilder::with_expand_globs`].
-    pub expand_globs: bool,
-
-    /// Columns where a list of one item may stand for a single value, because a
-    /// column that holds any list holds only lists. Untyped samples get the value.
-    /// `mixed_columns` came in that way; the modifiers and subsamples made the others.
-    pub mixed_columns: HashSet<String>,
-    pub wrapped_columns: HashSet<String>,
-
-    /// The sample names in each subsample table, for reading untyped samples.
-    subsample_ids: OnceLock<Vec<HashSet<String>>>,
 }
 
 impl PartialEq for Project {
@@ -140,39 +123,6 @@ impl ProjectBuilder {
     }
 
     ///
-    /// Choose whether columns get types. On by default.
-    ///
-    /// With `false`, sample values are the ones peppy gives: table cells stay
-    /// text (`007` is not turned into `7`), blank cells are empty text, an
-    /// attribute a sample does not have is left out of that sample, and only
-    /// samples with subsample rows get lists from the subsample table.
-    ///
-    /// # Arguments
-    ///
-    /// * `typed` - Whether to infer column types.
-    ///
-    pub fn with_typed(mut self, typed: bool) -> Self {
-        self.typed = typed;
-        self
-    }
-
-    ///
-    /// Choose whether `*` and `[` in derived paths are expanded to the files
-    /// that match. Off by default.
-    ///
-    /// Keep this off for a PEP from someone you do not trust: a source such as
-    /// `/etc/*` puts the names of files on this machine into the samples.
-    ///
-    /// # Arguments
-    ///
-    /// * `expand_globs` - Whether to expand wildcards.
-    ///
-    pub fn with_expand_globs(mut self, expand_globs: bool) -> Self {
-        self.expand_globs = expand_globs;
-        self
-    }
-
-    ///
     /// Construct the [`Project`] using the specified configuration.
     /// This is the final step that will perform file I/O and parsing.
     ///
@@ -203,12 +153,7 @@ impl ProjectBuilder {
                     final_config.subsample_table_index = Some(sub_idx);
                 }
 
-                let mut project = Project::new_from_parsed_config(
-                    final_config,
-                    config_dir,
-                    self.typed,
-                    self.expand_globs,
-                )?;
+                let mut project = Project::new_from_parsed_config(final_config, config_dir)?;
                 // retain the config path so amendments can be (re)activated later
                 project.config_path = Some(path);
                 Ok(project)
@@ -218,17 +163,13 @@ impl ProjectBuilder {
                     .sample_table_index
                     .unwrap_or_else(|| DEFAULT_SAMPLE_TABLE_INDEX.to_string());
 
-                let names = std::slice::from_ref(&final_index);
-                let df = resolve_csv_to_dataframe(&csv, self.typed, names)?;
-                df.column(&final_index)?;
+                let df = resolve_csv_to_dataframe(&csv, std::slice::from_ref(&final_index))?;
 
                 Self {
                     source: ProjectSource::DataFrame(df),
                     amendments: None,
                     sample_table_index: Some(final_index),
                     subsample_table_index: self.subsample_table_index,
-                    typed: self.typed,
-                    expand_globs: self.expand_globs,
                 }
                 .build()
             }
@@ -244,8 +185,6 @@ impl ProjectBuilder {
                     amendments: None,
                     sample_table_index: Some(final_index),
                     subsample_table_index: self.subsample_table_index,
-                    typed: self.typed,
-                    expand_globs: self.expand_globs,
                 }
                 .build()
             }
@@ -254,7 +193,6 @@ impl ProjectBuilder {
                     .sample_table_index
                     .unwrap_or_else(|| DEFAULT_SAMPLE_TABLE_INDEX.to_string());
 
-                let df = cast_to_text(df, &index)?;
                 let mut new_config = ProjectConfig::default();
                 new_config.raw = Some(serde_json::Value::Object(serde_json::Map::new()));
 
@@ -263,14 +201,9 @@ impl ProjectBuilder {
                     samples: df.clone(),
                     samples_raw: df,
                     subsamples: None,
-                    mixed_columns: HashSet::new(),
-                    wrapped_columns: HashSet::new(),
-                    subsample_ids: OnceLock::new(),
                     sample_table_index: index,
                     subsample_table_index: None,
                     config_path: None,
-                    typed: self.typed,
-                    expand_globs: self.expand_globs,
                 })
             }
             ProjectSource::InMemory {
@@ -287,13 +220,7 @@ impl ProjectBuilder {
                     config.subsample_table_index = Some(sub_idx);
                 }
                 // call the shared logic
-                Project::finalize_project_creation(
-                    config,
-                    samples,
-                    subsamples,
-                    self.typed,
-                    self.expand_globs,
-                )
+                Project::finalize_project_creation(config, samples, subsamples)
             }
         }
     }
@@ -317,8 +244,6 @@ impl Project {
             amendments: None,
             sample_table_index: None,
             subsample_table_index: None,
-            typed: true,
-            expand_globs: false,
         })
     }
 
@@ -341,8 +266,6 @@ impl Project {
             amendments: None,
             sample_table_index: None,
             subsample_table_index: None,
-            typed: true,
-            expand_globs: false,
         }
     }
 
@@ -364,8 +287,6 @@ impl Project {
             amendments: None,
             sample_table_index: None,
             subsample_table_index: None,
-            typed: true,
-            expand_globs: false,
         }
     }
 
@@ -386,8 +307,6 @@ impl Project {
             amendments: None,
             sample_table_index: None,
             subsample_table_index: None,
-            typed: true,
-            expand_globs: false,
         }
     }
 
@@ -417,8 +336,6 @@ impl Project {
             amendments: None,
             sample_table_index: None,
             subsample_table_index: None,
-            typed: true,
-            expand_globs: false,
         }
     }
 
@@ -522,7 +439,16 @@ impl Project {
         let mask = self
             .samples
             .column(&self.sample_table_index)?
-            .as_materialized_series()
+            .as_series()
+            .ok_or_else(|| {
+                PolarsError::ColumnNotFound(
+                    format!(
+                        "Sample table index column '{}' not found",
+                        self.sample_table_index
+                    )
+                    .into(),
+                )
+            })?
             .equal(name)?;
 
         let idx: Vec<usize> = mask
@@ -533,81 +459,12 @@ impl Project {
 
         match idx.len() {
             0 => Ok(None), // No samples found
-            1 => Ok(Some(self.read_sample(&self.samples, idx[0])?)),
-            _ => Ok(Some(
-                self.untyped(Sample::from_df_duplicated_rows(&self.samples, idx)?),
-            )),
+            1 => Ok(Some(Sample::from_dataframe_row(
+                &self.samples,
+                idx.first().unwrap().clone(),
+            )?)),
+            _ => Ok(Some(Sample::from_df_duplicated_rows(&self.samples, idx)?)),
         }
-    }
-
-    ///
-    /// Read one row of [`samples`](Self::samples) or [`samples_raw`](Self::samples_raw)
-    /// as a sample.
-    ///
-    /// # Arguments
-    ///
-    /// * `table` - The table to read from.
-    /// * `row` - Zero-based row number.
-    ///
-    pub fn read_sample<'a>(&self, table: &'a DataFrame, row: usize) -> PolarsResult<Sample<'a>> {
-        Ok(self.untyped(Sample::from_dataframe_row(table, row)?))
-    }
-
-    /// Undo what a typed column forces on a sample, unless the project is typed:
-    /// drop nulls, and turn a one-item list back into its value unless it came
-    /// from subsample rows.
-    fn untyped<'a>(&self, mut sample: Sample<'a>) -> Sample<'a> {
-        if self.typed {
-            return sample;
-        }
-        // the subsample tables that have rows for this sample
-        let id = sample
-            .get(&self.sample_table_index)
-            .map(|id| id.str_value().into_owned());
-        let tables: Vec<&DataFrame> = self
-            .subsamples
-            .iter()
-            .flatten()
-            .zip(self.subsample_ids())
-            .filter(|(_, ids)| id.as_ref().is_some_and(|id| ids.contains(id)))
-            .map(|(table, _)| table)
-            .collect();
-        let modifiers = self
-            .config
-            .as_ref()
-            .and_then(|config| config.sample_modifiers.as_ref());
-        let derived = modifiers.and_then(|modifiers| modifiers.derive.as_ref());
-        let duplicated = modifiers.and_then(|modifiers| modifiers.duplicate.as_ref());
-        let is_wrapped = |name: &String| {
-            self.mixed_columns.contains(name)
-                || self.wrapped_columns.contains(name)
-                || duplicated.is_some_and(|pairs| {
-                    pairs
-                        .iter()
-                        .any(|(old, new)| new == name && self.mixed_columns.contains(old))
-                })
-        };
-        let from_subsamples = |name: &String| {
-            !derived.is_some_and(|rule| rule.attributes.contains(name))
-                && (name == DEFAULT_SUBSAMPLE_TABLE_INDEX
-                    || tables.iter().any(|table| table.column(name).is_ok()))
-        };
-
-        for (name, value) in std::mem::take(&mut *sample) {
-            let value = match value {
-                AnyValue::List(items) if from_subsamples(&name) => {
-                    AnyValue::List(items.drop_nulls())
-                }
-                AnyValue::List(items) if items.len() == 1 && is_wrapped(&name) => {
-                    items.iter().next().unwrap().into_static()
-                }
-                other => other,
-            };
-            if value != AnyValue::Null {
-                sample.insert(name, value);
-            }
-        }
-        sample
     }
 
     ///
@@ -682,7 +539,7 @@ impl Project {
             .config
             .as_ref()
             .and_then(|c| c.raw.as_ref())
-            .and_then(|raw| raw.get("project_modifiers"))
+            .and_then(|raw| raw.get(consts::PROJECT_MODIFIERS_KEY))
             .and_then(|pm| pm.get("amend"))
             .and_then(|amend| amend.as_object())
             .map(|obj| obj.keys().cloned().collect())
@@ -717,9 +574,26 @@ impl Project {
 
         *self = Project::from_config(&path)
             .with_amendments(amendments)
-            .with_typed(self.typed)
-            .with_expand_globs(self.expand_globs)
             .build()?;
+        Ok(())
+    }
+
+    /// Deactivate all amendments, reloading the base project from its config file.
+    ///
+    /// Reverts the project to its original, unamended state by reloading from the
+    /// config file with no amendments applied. If no amendment is active this is a
+    /// harmless no-op that simply reloads the base project.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::Config`] if the project was not loaded from a config file.
+    ///
+    pub fn deactivate_amendments(&mut self) -> Result<(), Error> {
+        let path = self.config_path.clone().ok_or_else(|| {
+            Error::config("Amendments can only be deactivated for PEPs loaded from a config file.")
+        })?;
+
+        *self = Project::from_config(&path).build()?;
         Ok(())
     }
 
@@ -1023,33 +897,43 @@ impl Project {
     ///
     /// * `config` - The parsed project configuration.
     /// * `config_dir` - Directory for resolving relative table paths.
-    /// * `typed`, `expand_globs` - See [`ProjectBuilder`].
     ///
     /// # Returns
     ///
     /// A fully constructed `Project`, or an error.
     ///
-    fn new_from_parsed_config<P>(
-        config: ProjectConfig,
-        config_dir: P,
-        typed: bool,
-        expand_globs: bool,
-    ) -> Result<Self, Error>
+    fn new_from_parsed_config<P>(config: ProjectConfig, config_dir: P) -> Result<Self, Error>
     where
         P: AsRef<Path>,
     {
-        let mut names = vec![Self::sample_index(&config)];
+        let sample_index = config
+            .sample_table_index
+            .clone()
+            .unwrap_or_else(|| DEFAULT_SAMPLE_TABLE_INDEX.to_string());
+        let subsample_indexes = config
+            .subsample_table_index
+            .clone()
+            .unwrap_or_else(|| vec![DEFAULT_SUBSAMPLE_TABLE_INDEX.to_string()]);
+
         let samples_df_raw = match &config.sample_table {
             Some(sample_table) => {
                 let sample_table_path = config_dir.as_ref().join(sample_table);
-                read_csv_file(&sample_table_path, typed, &names)?
+                LazyCsvReader::new(PlRefPath::new(sample_table_path.to_str().unwrap()))
+                    .with_has_header(true)
+                    .with_infer_schema_length(Some(10_000))
+                    .with_dtype_overwrite(string_index_schema(std::slice::from_ref(&sample_index)))
+                    .finish()?
+                    .collect()?
             }
             None => DataFrame::empty(),
         };
 
+        let mut subsample_string_cols = vec![sample_index.clone()];
+        subsample_string_cols.extend(subsample_indexes.iter().cloned());
+        let subsample_overwrite = string_index_schema(&subsample_string_cols);
+
         let subsamples_df: Option<Vec<DataFrame>> = match &config.subsample_table {
             Some(subsample_table) => {
-                names.extend(Self::subsample_index(&config));
                 let paths = match subsample_table {
                     SubsampleTable::Single(sub) => vec![sub.as_str()],
                     SubsampleTable::Multiple(sub_vector) => {
@@ -1058,14 +942,22 @@ impl Project {
                 };
                 let dfs = paths
                     .into_iter()
-                    .map(|sub| read_csv_file(&config_dir.as_ref().join(sub), typed, &names))
+                    .map(|sub| {
+                        let sub_path = config_dir.as_ref().join(sub);
+                        LazyCsvReader::new(PlRefPath::new(sub_path.to_str().unwrap()))
+                            .with_has_header(true)
+                            .with_infer_schema_length(Some(10_000))
+                            .with_dtype_overwrite(subsample_overwrite.clone())
+                            .finish()
+                            .and_then(|lf| lf.collect())
+                    })
                     .collect::<Result<Vec<_>, _>>()?;
                 Some(dfs)
             }
             None => None,
         };
 
-        Self::finalize_project_creation(config, samples_df_raw, subsamples_df, typed, expand_globs)
+        Self::finalize_project_creation(config, samples_df_raw, subsamples_df)
     }
 
     ///
@@ -1076,7 +968,6 @@ impl Project {
     /// * `config` - The parsed project configuration.
     /// * `samples_df_raw` - The raw sample table as a DataFrame.
     /// * `subsamples` - Optional subsample DataFrames to merge.
-    /// * `typed`, `expand_globs` - See [`ProjectBuilder`].
     ///
     /// # Returns
     ///
@@ -1086,70 +977,37 @@ impl Project {
         config: ProjectConfig,
         samples_df_raw: DataFrame,
         subsamples: Option<Vec<DataFrame>>,
-        typed: bool,
-        expand_globs: bool,
     ) -> Result<Self, Error> {
-        let sample_table_index = Self::sample_index(&config);
-        let subsample_index = Self::subsample_index(&config);
+        let sample_table_index = config
+            .sample_table_index
+            .clone()
+            .unwrap_or_else(|| DEFAULT_SAMPLE_TABLE_INDEX.to_string());
 
-        let samples_raw = cast_to_text(samples_df_raw, &sample_table_index)?;
-        let subsamples = subsamples
-            .map(|tables| {
-                let as_text = |table| {
-                    subsample_index
-                        .iter()
-                        .chain([&sample_table_index])
-                        .try_fold(table, |table, name| cast_to_text(table, name))
-                };
-                tables
-                    .into_iter()
-                    .map(as_text)
-                    .collect::<PolarsResult<Vec<_>>>()
-            })
-            .transpose()?;
-
-        let mut project = Self {
-            // both set by `reprocess`
-            sample_table_index: String::new(),
-            subsample_table_index: None,
-            config: Some(config),
-            samples: DataFrame::empty(),
-            samples_raw,
-            subsamples,
-            config_path: None,
-            typed,
-            expand_globs,
-            mixed_columns: HashSet::new(),
-            wrapped_columns: HashSet::new(),
-            subsample_ids: OnceLock::new(),
+        let subsample_indexes: Option<Vec<String>> = match subsamples {
+            Some(_) => Some(
+                config
+                    .subsample_table_index
+                    .clone()
+                    .unwrap_or(vec![DEFAULT_SUBSAMPLE_TABLE_INDEX.to_string()]),
+            ),
+            _ => None,
         };
-        project.reprocess()?;
-        Ok(project)
-    }
 
-    /// The sample index column a config asks for, or the default one.
-    fn sample_index(config: &ProjectConfig) -> String {
-        let index = config.sample_table_index.clone();
-        index.unwrap_or_else(|| DEFAULT_SAMPLE_TABLE_INDEX.to_string())
-    }
+        let samples = Self::compute_processed_samples(
+            &config,
+            &samples_df_raw,
+            subsamples.as_ref(),
+            &sample_table_index,
+        )?;
 
-    /// The subsample index columns a config asks for, or the default one.
-    fn subsample_index(config: &ProjectConfig) -> Vec<String> {
-        let index = config.subsample_table_index.clone();
-        index.unwrap_or_else(|| vec![DEFAULT_SUBSAMPLE_TABLE_INDEX.to_string()])
-    }
-
-    /// The sample names in each subsample table.
-    fn subsample_ids(&self) -> &[HashSet<String>] {
-        self.subsample_ids.get_or_init(|| {
-            let ids_in = |table: &DataFrame| match table.column(&self.sample_table_index) {
-                Ok(ids) => {
-                    let ids = ids.as_materialized_series().iter();
-                    ids.map(|id| id.str_value().into_owned()).collect()
-                }
-                Err(_) => HashSet::new(),
-            };
-            self.subsamples.iter().flatten().map(ids_in).collect()
+        Ok(Self {
+            sample_table_index,
+            config: Some(config),
+            samples,
+            samples_raw: samples_df_raw,
+            subsamples,
+            subsample_table_index: subsample_indexes,
+            config_path: None,
         })
     }
 
@@ -1159,8 +1017,7 @@ impl Project {
     ///
     /// This is the shared processing pipeline used both when a project is first
     /// built and when it is [reprocessed](Self::reprocess). It operates purely
-    /// on the in-memory arguments and reads nothing from disk, except file names
-    /// when `expand_globs` is set.
+    /// on the in-memory arguments and never reads from disk.
     ///
     /// # Arguments
     ///
@@ -1168,9 +1025,6 @@ impl Project {
     /// * `samples_df_raw` - The raw (unprocessed) sample table.
     /// * `subsamples` - Optional subsample tables to merge.
     /// * `sample_table_index` - Name of the sample index column.
-    /// * `typed`, `expand_globs` - See [`ProjectBuilder`].
-    /// * `wrapped` - Gains the columns where a single value ends up in a list. See
-    ///   [`wrapped_columns`](Self::wrapped_columns).
     ///
     /// # Returns
     ///
@@ -1181,15 +1035,7 @@ impl Project {
         samples_df_raw: &DataFrame,
         subsamples: Option<&Vec<DataFrame>>,
         sample_table_index: &str,
-        typed: bool,
-        expand_globs: bool,
-        wrapped: &mut HashSet<String>,
     ) -> Result<DataFrame, Error> {
-        // no sample table: there is nothing for the modifiers to act on
-        if samples_df_raw.width() == 0 {
-            return Ok(DataFrame::empty());
-        }
-
         let base: DataFrame = samples_df_raw.clone();
         let mut samples_lf = Some(base.lazy());
 
@@ -1202,28 +1048,21 @@ impl Project {
 
                 // REMOVE
                 if let Some(cols_to_remove) = &modifiers.remove {
-                    new_lf = new_lf.drop(by_name(cols_to_remove, false, false));
+                    new_lf = new_lf.drop(cols(cols_to_remove));
                 }
 
                 // DUPLICATE
                 if let Some(duplicate_map) = &modifiers.duplicate {
-                    let schema = new_lf.collect_schema()?;
                     for (old_attribute_name, new_attribute_name) in duplicate_map {
-                        if schema.contains(old_attribute_name) {
-                            new_lf = new_lf
-                                .with_column(col(old_attribute_name).alias(new_attribute_name));
-                        }
+                        new_lf =
+                            new_lf.with_column(col(old_attribute_name).alias(new_attribute_name));
                     }
                 }
 
                 // APPEND
                 if let Some(append_map) = &modifiers.append {
-                    let schema = new_lf.collect_schema()?;
                     for (new_col_name, value) in append_map {
-                        // peppy keeps the value a sample already has
-                        if typed || !schema.contains(new_col_name) {
-                            new_lf = new_lf.with_column(json_to_lit(value)?.alias(new_col_name))
-                        }
+                        new_lf = new_lf.with_column(lit(value.to_string()).alias(new_col_name))
                     }
                 }
 
@@ -1246,15 +1085,14 @@ impl Project {
                         let mut condition: Option<Expr> = None;
                         for (attr_name, imply_condition) in &rule.if_condition {
                             let col_as_str = col(attr_name).cast(DataType::String);
-                            let values = match imply_condition {
-                                ImplyCondition::Single(value) => std::slice::from_ref(value),
-                                ImplyCondition::Multiple(values) => values,
+                            let attr_cond = match imply_condition {
+                                ImplyCondition::Single(val) => col_as_str.eq(lit(val.clone())),
+                                ImplyCondition::Multiple(vals) => {
+                                    vals.iter().fold(lit(false), |acc, v| {
+                                        acc.or(col_as_str.clone().eq(lit(v.clone())))
+                                    })
+                                }
                             };
-                            // compared as text, so a number matches a text cell
-                            let attr_cond = values.iter().fold(lit(false), |acc, value| {
-                                let text = value.as_str().map_or(value.to_string(), String::from);
-                                acc.or(col_as_str.clone().eq(lit(text)))
-                            });
                             condition = Some(match condition.take() {
                                 None => attr_cond,
                                 Some(existing) => existing.and(attr_cond),
@@ -1262,39 +1100,21 @@ impl Project {
                         }
 
                         if let Some(cond_expr) = condition {
-                            // set together, since `then` may change a column `if` reads
-                            let mut implied = Vec::new();
                             for (attr_name, value) in &rule.then_action {
                                 // Preserve existing values for non-matching rows;
                                 // use null for columns that don't yet exist.
-                                let current = schema.get(attr_name);
-                                let mut then = json_to_lit(value)?;
-                                let mut otherwise = match current {
-                                    Some(_) => col(attr_name),
-                                    None => lit(NULL),
+                                let else_expr = if schema.contains(attr_name.as_str()) {
+                                    col(attr_name)
+                                } else {
+                                    lit(NULL)
                                 };
-                                // a column that holds any list holds only lists
-                                match current.map(DataType::is_list) {
-                                    Some(true) if !value.is_array() && !value.is_null() => {
-                                        then = json_to_lit(&serde_json::json!([value]))?;
-                                        wrapped.insert(attr_name.clone());
-                                    }
-                                    Some(false) if value.is_array() => {
-                                        otherwise = when(otherwise.clone().is_not_null())
-                                            .then(concat_list([otherwise])?)
-                                            .otherwise(lit(NULL));
-                                        wrapped.insert(attr_name.clone());
-                                    }
-                                    _ => {}
-                                }
-                                implied.push(
+                                new_lf = new_lf.with_column(
                                     when(cond_expr.clone())
-                                        .then(then)
-                                        .otherwise(otherwise)
+                                        .then(lit(value.clone()))
+                                        .otherwise(else_expr)
                                         .alias(attr_name),
                                 );
                             }
-                            new_lf = new_lf.with_columns(implied);
                         }
                     }
                 }
@@ -1304,28 +1124,11 @@ impl Project {
             }
         }
 
-        // a modifier may have made the index column out of a number column
-        if let Some(lf) = samples_lf.take() {
-            let df = cast_to_text(lf.collect()?, sample_table_index)?;
-            // merging a subsample table wraps the single values in its columns
-            let was_list = |name: &PlSmallStr| df.schema().get(name).is_some_and(DataType::is_list);
-            for table in subsamples.into_iter().flatten() {
-                let names = table.schema().iter_names().filter(|name| !was_list(name));
-                wrapped.extend(names.map(|name| name.to_string()));
-            }
-            samples_lf = Some(df.lazy());
-        }
-
         // merge subsamples after modifiers: aggregate each subsample table by index,
         // then left-join onto samples. Subsample columns become list-typed.
         if let Some(sub_dfs) = subsamples {
             if let Some(lf) = samples_lf.take() {
-                samples_lf = Some(Self::merge_subsamples(
-                    lf,
-                    sub_dfs,
-                    sample_table_index,
-                    typed,
-                )?);
+                samples_lf = Some(Self::merge_subsamples(lf, sub_dfs, sample_table_index)?);
             }
         }
 
@@ -1333,9 +1136,8 @@ impl Project {
         // ones from subsamples) are available. Handles both scalar and list cases.
         if let Some(modifiers) = &config.sample_modifiers {
             if let Some(derive_rule) = &modifiers.derive {
-                wrapped.extend(derive_rule.attributes.iter().cloned());
                 if let Some(lf) = samples_lf.take() {
-                    samples_lf = Some(Self::apply_derive(lf, derive_rule, typed, expand_globs)?);
+                    samples_lf = Some(Self::apply_derive(lf, derive_rule)?);
                 }
             }
         }
@@ -1402,8 +1204,13 @@ impl Project {
                 serde_json::Value::String(s) => s.clone(),
                 other => other.to_string(),
             };
-            let mut names = index_col.as_materialized_series().iter();
-            let exists = names.any(|name| name.str_value() == needle);
+            let exists = index_col.as_series().is_some_and(|s| {
+                s.iter().any(|v| match v {
+                    AnyValue::String(existing) => existing == needle,
+                    AnyValue::StringOwned(existing) => existing.as_str() == needle,
+                    other => other.to_string() == needle,
+                })
+            });
             if exists {
                 return Err(Error::Processing(format!(
                     "A sample with {} = '{}' already exists in the raw sample table",
@@ -1416,7 +1223,7 @@ impl Project {
 
         // empty project: the new row becomes the whole raw table
         if self.samples_raw.width() == 0 {
-            self.samples_raw = cast_to_text(new_row, &self.sample_table_index)?;
+            self.samples_raw = new_row;
             return Ok(());
         }
 
@@ -1492,29 +1299,41 @@ impl Project {
     /// fails.
     ///
     pub fn reprocess(&mut self) -> Result<(), Error> {
-        let config = self
-            .config
-            .as_ref()
-            .ok_or_else(|| Error::config("Cannot reprocess a project without a config."))?;
-        let sample_table_index = Self::sample_index(config);
+        let (sample_table_index, subsample_index, samples) = {
+            let config = self
+                .config
+                .as_ref()
+                .ok_or_else(|| Error::config("Cannot reprocess a project without a config."))?;
 
-        let mut wrapped = HashSet::new();
-        self.samples = Self::compute_processed_samples(
-            config,
-            &self.samples_raw,
-            self.subsamples.as_ref(),
-            &sample_table_index,
-            self.typed,
-            self.expand_globs,
-            &mut wrapped,
-        )?;
-        self.wrapped_columns = wrapped;
-        self.subsample_table_index = self
-            .subsamples
-            .as_ref()
-            .map(|_| Self::subsample_index(config));
+            let sample_table_index = config
+                .sample_table_index
+                .clone()
+                .unwrap_or_else(|| DEFAULT_SAMPLE_TABLE_INDEX.to_string());
+
+            let samples = Self::compute_processed_samples(
+                config,
+                &self.samples_raw,
+                self.subsamples.as_ref(),
+                &sample_table_index,
+            )?;
+
+            let subsample_index = if self.subsamples.is_some() {
+                Some(
+                    config
+                        .subsample_table_index
+                        .clone()
+                        .unwrap_or(vec![DEFAULT_SUBSAMPLE_TABLE_INDEX.to_string()]),
+                )
+            } else {
+                None
+            };
+
+            (sample_table_index, subsample_index, samples)
+        };
+
+        self.samples = samples;
         self.sample_table_index = sample_table_index;
-        self.subsample_ids = OnceLock::new();
+        self.subsample_table_index = subsample_index;
 
         Ok(())
     }
@@ -1534,8 +1353,6 @@ impl Project {
     /// * `subsamples` - Subsample DataFrames to merge.
     /// * `sample_table_index` - Name of the index column present in both `samples_lf`
     ///   and each subsample DataFrame, used as the join key.
-    /// * `typed` - When `false`, blank subsample cells become null and a table
-    ///   without `subsample_name` gets one holding its row numbers, as in peppy.
     ///
     /// # Returns
     ///
@@ -1545,7 +1362,6 @@ impl Project {
         samples_lf: LazyFrame,
         subsamples: &[DataFrame],
         sample_table_index: &str,
-        typed: bool,
     ) -> Result<LazyFrame, Error> {
         let mut result_lf = samples_lf;
         let idx = PlSmallStr::from_str(sample_table_index);
@@ -1553,23 +1369,6 @@ impl Project {
         for subsample_df in subsamples {
             if subsample_df.height() == 0 {
                 continue;
-            }
-
-            // a new index column may still hold numbers
-            let mut subsample_df = cast_to_text(subsample_df.clone(), sample_table_index)?;
-            if !typed {
-                let text = dtype_col(&DataType::String).as_selector().as_expr();
-                let blank_to_null = when(text.clone().neq(lit("")))
-                    .then(text)
-                    .otherwise(lit(NULL));
-                let has_name = subsample_df.column(DEFAULT_SUBSAMPLE_TABLE_INDEX).is_ok();
-                let mut lf = subsample_df.lazy().with_columns([blank_to_null]);
-                if !has_name {
-                    lf = lf
-                        .with_row_index(DEFAULT_SUBSAMPLE_TABLE_INDEX, None)
-                        .with_column(col(DEFAULT_SUBSAMPLE_TABLE_INDEX).cast(DataType::String));
-                }
-                subsample_df = lf.collect()?;
             }
 
             let value_cols: Vec<PlSmallStr> = subsample_df
@@ -1586,6 +1385,7 @@ impl Project {
             // group by index → value columns become lists
             let agg_exprs: Vec<Expr> = value_cols.iter().map(|c| col(c.clone())).collect();
             let grouped_lf = subsample_df
+                .clone()
                 .lazy()
                 .group_by([col(idx.clone())])
                 .agg(agg_exprs);
@@ -1624,23 +1424,14 @@ impl Project {
     ///
     /// For scalar columns, applies the when-then derive chain directly.
     /// For List columns (from subsample merge), explodes to scalar rows first,
-    /// applies the derive chain, then implodes back. Attributes the table does not
-    /// have are skipped.
+    /// applies the derive chain, then implodes back.
     fn apply_derive(
         lf: LazyFrame,
         derive_rule: &crate::config::DeriveRule,
-        typed: bool,
-        expand_globs: bool,
     ) -> Result<LazyFrame, Error> {
         let mut result = lf;
 
         for col_to_derive in &derive_rule.attributes {
-            let schema = result.collect_schema()?;
-            if !schema.contains(col_to_derive) {
-                continue;
-            }
-            let before = result.clone().select([col(col_to_derive)]);
-
             let mut involved_cols: Vec<String> = vec![col_to_derive.clone()];
             for template in derive_rule.sources.values() {
                 involved_cols.extend(extract_template_columns(template));
@@ -1648,6 +1439,7 @@ impl Project {
             involved_cols.sort();
             involved_cols.dedup();
 
+            let schema = result.collect_schema()?;
             let list_cols: Vec<String> = involved_cols
                 .iter()
                 .filter(|c| matches!(schema.get(c.as_str()), Some(DataType::List(_))))
@@ -1657,7 +1449,7 @@ impl Project {
             // build the when-then derive chain
             let mut final_expr = col(col_to_derive);
             for (key, template) in &derive_rule.sources {
-                let template_expr = build_derive_template_expr(template, &schema, typed)?;
+                let template_expr = build_derive_template_expr(template)?;
                 final_expr = when(
                     col(col_to_derive)
                         .cast(DataType::String)
@@ -1710,56 +1502,9 @@ impl Project {
                     .sort([row_idx], SortMultipleOptions::default())
                     .drop(cols([row_idx]));
             }
-
-            if expand_globs {
-                let mut df = result.collect()?;
-                let expanded =
-                    Self::expand_derived(&before.collect()?[0], df.column(col_to_derive)?)?;
-                df.with_column(expanded)?;
-                result = df.lazy();
-            }
         }
 
         Ok(result)
-    }
-
-    /// Expand wildcards in the cells of `after` that deriving changed. The column
-    /// becomes a list column if any pattern matches several files.
-    fn expand_derived(before: &Column, after: &Column) -> PolarsResult<Column> {
-        let mut cells: Vec<Option<Vec<String>>> = Vec::with_capacity(after.len());
-        for row in 0..after.len() {
-            let value = after.get(row)?;
-            let texts: Vec<String> = match &value {
-                AnyValue::Null => {
-                    cells.push(None);
-                    continue;
-                }
-                AnyValue::List(items) => {
-                    let items = items.cast(&DataType::String)?;
-                    let texts = items.str()?.iter().flatten();
-                    texts.map(str::to_string).collect()
-                }
-                other => vec![other.str_value().into_owned()],
-            };
-            cells.push(Some(if before.get(row)? == value {
-                texts
-            } else {
-                texts.iter().flat_map(|text| expand_glob(text)).collect()
-            }));
-        }
-
-        let is_list = matches!(after.dtype(), DataType::List(_))
-            || cells.iter().flatten().any(|texts| texts.len() > 1);
-        let series = if is_list {
-            let lists = cells
-                .into_iter()
-                .map(|cell| cell.map(|texts| Series::new(PlSmallStr::EMPTY, texts)));
-            lists.collect::<ListChunked>().into_series()
-        } else {
-            let texts = cells.into_iter().map(|cell| cell.and_then(|mut c| c.pop()));
-            texts.collect::<StringChunked>().into_series()
-        };
-        Ok(series.with_name(after.name().clone()).into())
     }
 
     ///
@@ -1767,10 +1512,10 @@ impl Project {
     ///
     /// # Returns
     ///
-    /// An iterator over processed samples.
+    /// A [`SamplesIter`] over processed samples.
     ///
-    pub fn iter_samples(&self) -> impl Iterator<Item = Sample<'_>> {
-        (0..self.samples.height()).map(|row| self.read_sample(&self.samples, row).unwrap())
+    pub fn iter_samples(&'_ self) -> SamplesIter<'_> {
+        SamplesIter::new(&self.samples)
     }
 
     ///
@@ -1856,7 +1601,6 @@ mod tests {
 
     use pretty_assertions::assert_eq;
     use rstest::*;
-    use serde_json::json;
 
     #[fixture]
     fn basic_csv() -> &'static str {
@@ -2160,6 +1904,14 @@ mod tests {
         proj.activate_amendments(&["newLib2".to_string()]).unwrap();
         assert_eq!(protocol(&proj), vec!["EFGH"; 4]);
 
+        // deactivating reverts to the base (unamended) state
+        proj.deactivate_amendments().unwrap();
+        assert_eq!(protocol(&proj), vec!["RRBS"; 4]);
+        // amendments remain discoverable after deactivation
+        let mut names = proj.list_amendments().unwrap();
+        names.sort();
+        assert_eq!(names, vec!["newLib".to_string(), "newLib2".to_string()]);
+
         // a PEP without amendments returns a clear error instead of a silent no-op
         let mut plain = Project::from_config(basic_pep).build().unwrap();
         assert!(plain.list_amendments().is_err());
@@ -2168,20 +1920,22 @@ mod tests {
                 .activate_amendments(&["whatever".to_string()])
                 .is_err()
         );
+        // deactivating a PEP without amendments is a harmless reload, not an error
+        assert!(plain.deactivate_amendments().is_ok());
     }
 
     #[rstest]
     fn reprocess_applies_config_change(basic_pep: &'static str) {
         use crate::config::SampleModifiers;
-        use indexmap::IndexMap;
+        use std::collections::HashMap;
 
         let mut proj = Project::from_config(basic_pep).build().unwrap();
         // basic pep has no `read_type` column before any modifier is applied
         assert!(proj.samples.column("read_type").is_err());
 
         // add an APPEND modifier to the in-memory config, then reprocess
-        let mut append = IndexMap::new();
-        append.insert("read_type".to_string(), json!("SINGLE"));
+        let mut append = HashMap::new();
+        append.insert("read_type".to_string(), "SINGLE".to_string());
         proj.config.as_mut().unwrap().sample_modifiers = Some(SampleModifiers {
             remove: None,
             append: Some(append),
@@ -2657,303 +2411,70 @@ mod tests {
         assert!(proj.add_sample(serde_json::json!("scalar")).is_err());
     }
 
-    // --- same values as peppy: with_typed(false), with_expand_globs(true) ---
+    #[rstest]
+    fn numeric_sample_names_from_csv_are_strings() {
+        let path = "/tmp/peprs_numeric_sample_names.csv";
+        std::fs::write(path, "sample_name,file\n1,a.fq\n2,b.fq\n001,c.fq\n").unwrap();
 
-    /// Write a PEP to its own temp folder and return a builder for it.
-    fn temp_pep(name: &str, files: &[(&str, &str)]) -> (PathBuf, ProjectBuilder) {
-        let dir = std::env::temp_dir().join(format!("peprs_{name}_{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        for (file, text) in files {
-            std::fs::write(dir.join(file), text).unwrap();
-        }
-        let builder = Project::from_config(dir.join("config.yaml"));
-        (dir, builder)
-    }
+        let proj = Project::from_csv(path).unwrap().build().unwrap();
+        std::fs::remove_file(path).ok();
 
-    fn samples_as_json(proj: &Project) -> serde_json::Value {
-        proj.iter_samples()
-            .map(|sample| {
-                sample
-                    .iter()
-                    .map(|(k, v)| (k.clone(), crate::utils::any_value_to_json(v.clone())))
-                    .collect::<serde_json::Map<_, _>>()
-            })
-            .collect()
-    }
-
-    const CODES: [(&str, &str); 2] = [
-        (
-            "config.yaml",
-            "sample_table: samples.csv\nsample_modifiers:\n  derive:\n    attributes: [file]\n    sources: {s: '/data/{code}.fq'}\n",
-        ),
-        (
-            "samples.csv",
-            "sample_name,code,flag,note,file\n001,007,TRUE,,s\n002,010,FALSE,x,s\n",
-        ),
-    ];
-
-    #[test]
-    fn untyped_keeps_cells_as_text() {
-        let (_, builder) = temp_pep("untyped", &CODES);
-        let mut proj = builder.with_typed(false).build().unwrap();
-        let expected = json!([
-            {"sample_name": "001", "code": "007", "flag": "TRUE", "note": "", "file": "/data/007.fq"},
-            {"sample_name": "002", "code": "010", "flag": "FALSE", "note": "x", "file": "/data/010.fq"},
-        ]);
-        assert_eq!(samples_as_json(&proj), expected);
-        proj.reprocess().unwrap();
-        assert_eq!(samples_as_json(&proj), expected);
-    }
-
-    #[test]
-    fn typed_by_default() {
-        let (_, builder) = temp_pep("typed", &CODES);
-        let samples = samples_as_json(&builder.build().unwrap());
         assert_eq!(
-            samples[0],
-            json!({"sample_name": "001", "code": 7, "flag": true, "note": null, "file": "/data/7.fq"})
+            proj.samples.column("sample_name").unwrap().dtype(),
+            &DataType::String
         );
+
+        let sample = proj.get_sample("1").unwrap();
+        assert!(sample.is_some());
+
+        let names: Vec<String> = proj
+            .samples
+            .column("sample_name")
+            .unwrap()
+            .str()
+            .unwrap()
+            .iter()
+            .flatten()
+            .map(|s| s.to_string())
+            .collect();
+        assert_eq!(names, vec!["1", "2", "001"]);
     }
 
-    #[test]
-    fn derive_keeps_the_name_of_a_missing_column() {
-        let (_, builder) = temp_pep(
-            "derive_missing",
-            &[
-                (
-                    "config.yaml",
-                    "sample_table: samples.csv\nsample_modifiers:\n  derive:\n    attributes: [absent, file]\n    sources: {s: '/data/{nope}/{sample_name}'}\n",
-                ),
-                ("samples.csv", "sample_name,file\na,s\n"),
-            ],
-        );
-        assert_eq!(
-            samples_as_json(&builder.build().unwrap()),
-            json!([{"sample_name": "a", "file": "/data/{nope}/a"}])
-        );
-    }
+    #[rstest]
+    fn numeric_sample_names_merge_subsamples() {
+        let dir = "/tmp/peprs_numeric_subsample";
+        std::fs::create_dir_all(dir).unwrap();
+        std::fs::write(
+            format!("{dir}/project_config.yaml"),
+            "pep_version: \"2.0.0\"\nsample_table: sample_table.csv\nsubsample_table: subsample_table.csv\n",
+        )
+        .unwrap();
+        std::fs::write(
+            format!("{dir}/sample_table.csv"),
+            "sample_name,protocol\n1,anySampleType\n2,anySampleType\n",
+        )
+        .unwrap();
+        std::fs::write(
+            format!("{dir}/subsample_table.csv"),
+            "sample_name,subsample_name,file\n1,sub_a,a1.txt\n1,sub_b,b1.txt\n2,sub_a,a2.txt\n",
+        )
+        .unwrap();
 
-    /// Lists only where a table has rows for the sample; `b` is in the second table only.
-    #[test]
-    fn untyped_subsamples_match_peppy() {
-        let (_, builder) = temp_pep(
-            "subsamples",
-            &[
-                (
-                    "config.yaml",
-                    "sample_table: samples.csv\nsubsample_table: [reads.csv, notes.csv]\n\
-                     sample_modifiers: {derive: {attributes: [file], sources: {s: '/d/{note}'}}}\n",
-                ),
-                (
-                    "samples.csv",
-                    "sample_name,read,file\na,own,s\nb,own,s\nc,own,s\n",
-                ),
-                ("reads.csv", "sample_name,read\na,r1\na,\n"),
-                ("notes.csv", "sample_name,note\nb,n1\n"),
-            ],
-        );
-        assert_eq!(
-            samples_as_json(&builder.with_typed(false).build().unwrap()),
-            json!([
-                {"sample_name": "a", "read": ["r1"], "file": "/d/{note}", "subsample_name": ["0", "1"]},
-                {"sample_name": "b", "read": "own", "note": ["n1"], "file": "/d/n1", "subsample_name": ["0"]},
-                {"sample_name": "c", "read": "own", "file": "/d/{note}"},
-            ])
-        );
-    }
-
-    #[test]
-    fn globs_expand_only_when_asked() {
-        let (dir, _) = temp_pep(
-            "globs",
-            &[
-                ("samples.csv", "sample_name,file\na,s\nb,s\nc,s\n"),
-                ("a_2.txt", ""),
-                ("a_1.txt", ""),
-                ("b_1.txt", ""),
-            ],
-        );
-        let dir = dir.display();
-        let config = format!(
-            "sample_table: samples.csv\nsample_modifiers:\n  derive:\n    attributes: [file]\n    sources: {{s: '{dir}/{{sample_name}}_*.txt'}}\n"
-        );
-        let build = |expand_globs| {
-            let (_, builder) = temp_pep("globs", &[("config.yaml", &config)]);
-            let builder = builder.with_typed(false).with_expand_globs(expand_globs);
-            samples_as_json(&builder.build().unwrap())
-        };
-        let path = |file: &str| format!("{dir}/{file}");
-        assert_eq!(build(false)[0]["file"], json!(path("a_*.txt")));
-
-        let expanded = build(true);
-        assert_eq!(
-            expanded[0]["file"],
-            json!([path("a_1.txt"), path("a_2.txt")])
-        );
-        assert_eq!(expanded[1]["file"], json!(path("b_1.txt")));
-        assert_eq!(expanded[2]["file"], json!(path("c_*.txt")));
-    }
-
-    #[test]
-    fn reprocess_with_a_new_numeric_index() {
-        let files = [
-            (
-                "config.yaml",
-                "sample_table: samples.csv\nsubsample_table: reads.csv\n",
-            ),
-            ("samples.csv", "sample_name,id\na,1\nb,2\n"),
-            ("reads.csv", "sample_name,id,read\na,1,r1\na,1,r2\n"),
-        ];
-        let mut proj = temp_pep("new_index", &files).1.build().unwrap();
-        let config = proj.config.as_mut().unwrap();
-        config
-            .set_raw_field("sample_table_index", json!("id"))
-            .unwrap();
-        proj.reprocess().unwrap();
-        assert_eq!(samples_as_json(&proj)[0]["read"], json!(["r1", "r2"]));
-    }
-
-    #[test]
-    fn reprocess_forgets_old_modifiers() {
-        let mixed = "sample_table: samples.csv\nsample_modifiers:\n  imply:\n    \
-                     - {if: {sample_name: a}, then: {g: [m1, m2]}}\n    \
-                     - {if: {sample_name: b}, then: {g: h}}\n";
-        let files = [
-            ("config.yaml", mixed),
-            ("samples.csv", "sample_name\na\nb\n"),
-        ];
-        let mut proj = temp_pep("forget", &files)
-            .1
-            .with_typed(false)
+        let proj = Project::from_config(format!("{dir}/project_config.yaml"))
             .build()
             .unwrap();
-        let config = proj.config.as_mut().unwrap();
-        config
-            .set_raw_field("sample_modifiers", json!({"append": {"g": ["only"]}}))
-            .unwrap();
-        proj.reprocess().unwrap();
-        assert_eq!(
-            samples_as_json(&proj)[1],
-            json!({"sample_name": "b", "g": ["only"]})
-        );
-    }
+        std::fs::remove_dir_all(dir).ok();
 
-    #[test]
-    fn sample_names_stay_text() {
-        // `id` is a number column that becomes the sample name
-        let config = "sample_table: samples.csv\nsubsample_table: reads.csv\n\
-                      sample_modifiers: {duplicate: {id: sample_name}}\n";
-        for (name, header) in [("names", "sample_name"), ("names_dup", "id")] {
-            let samples = format!("{header},lane\n1,1\n2,2\n");
-            let files = [
-                ("config.yaml", config),
-                ("samples.csv", samples.as_str()),
-                ("reads.csv", "sample_name,read\n1,7\n1,8\n"),
-            ];
-            let proj = temp_pep(name, &files).1.build().unwrap();
-            let sample = proj.get_sample("1").unwrap().unwrap();
-            assert_eq!(sample["sample_name"], AnyValue::String("1"));
-            assert_eq!(sample["lane"], AnyValue::Int64(1));
-            let reads = AnyValue::List(Series::new("".into(), [7i64, 8]));
-            assert_eq!(sample["read"], reads);
-        }
-    }
-
-    #[test]
-    fn tsv_tables_load() {
-        let (dir, builder) = temp_pep(
-            "tsv",
-            &[
-                (
-                    "config.yaml",
-                    "sample_table: samples.tsv\nsubsample_table: reads.tsv\n",
-                ),
-                ("samples.tsv", "sample_name\tnote\n007\ta,b\n"),
-                ("reads.tsv", "sample_name\tread\n007\tr1\n007\tr2\n"),
-            ],
-        );
         assert_eq!(
-            samples_as_json(&builder.build().unwrap()),
-            json!([{"sample_name": "007", "note": "a,b", "read": ["r1", "r2"]}])
-        );
-        let table = Project::from_csv(dir.join("samples.tsv")).unwrap();
-        assert_eq!(
-            samples_as_json(&table.build().unwrap()),
-            json!([{"sample_name": "007", "note": "a,b"}])
-        );
-    }
-
-    #[test]
-    fn untyped_keeps_lists_of_one_item() {
-        let (_, builder) = temp_pep(
-            "one_item",
-            &[
-                (
-                    "config.yaml",
-                    "sample_table: samples.csv\nsample_modifiers:\n  append: {tools: [bwa]}\n  \
-                     imply:\n    - {if: {org: human}, then: {index: [rCRSd], org: [hs, h]}}\n    \
-                     - {if: {sample_name: b}, then: {genome: [m1, m2]}}\n    \
-                     - {if: {sample_name: a}, then: {genome: h1}}\n",
-                ),
-                ("samples.csv", "sample_name,org\na,human\nb,mouse\n"),
-            ],
-        );
-        // as in peppy: a list stays a list, and a single value that shares its column
-        // with a list (`mouse`, `h1`) stays a single value
-        assert_eq!(
-            samples_as_json(&builder.with_typed(false).build().unwrap()),
-            json!([
-                {"sample_name": "a", "org": ["hs", "h"], "tools": ["bwa"], "index": ["rCRSd"], "genome": "h1"},
-                {"sample_name": "b", "org": "mouse", "tools": ["bwa"], "genome": ["m1", "m2"]},
-            ])
-        );
-    }
-
-    #[test]
-    fn imply_accepts_numbers() {
-        let (_, builder) = temp_pep(
-            "imply_number",
-            &[
-                (
-                    "config.yaml",
-                    "sample_table: samples.csv\nsample_modifiers:\n  imply:\n  - if: {lane: [1, 2]}\n    then: {size: 2700000000}\n",
-                ),
-                ("samples.csv", "sample_name,lane\na,1\nb,3\n"),
-            ],
-        );
-        assert_eq!(
-            samples_as_json(&builder.with_typed(false).build().unwrap()),
-            json!([
-                {"sample_name": "a", "lane": "1", "size": 2700000000_i64},
-                {"sample_name": "b", "lane": "3"},
-            ])
-        );
-    }
-
-    #[test]
-    fn configs_peppy_accepts_load() {
-        let (_, builder) = temp_pep(
-            "loose",
-            &[
-                (
-                    "config.yaml",
-                    "description: 1.5\nsample_table: samples.csv\nsample_modifiers:\n  remove: [absent]\n  duplicate: {absent: copy}\n  append: {reads: [r1, r2], n: 5}\n",
-                ),
-                ("samples.csv", "sample_name\na\n"),
-            ],
-        );
-        let proj = builder.build().unwrap();
-        assert_eq!(proj.get_pep_version(), "2.1.0");
-        assert_eq!(proj.get_description().as_deref(), Some("1.5"));
-        assert_eq!(
-            samples_as_json(&proj),
-            json!([{"sample_name": "a", "reads": ["r1", "r2"], "n": 5}])
+            proj.samples.column("sample_name").unwrap().dtype(),
+            &DataType::String
         );
 
-        let (_, builder) = temp_pep(
-            "no_table",
-            &[("config.yaml", "sample_modifiers:\n  append: {k: v}\n")],
-        );
-        assert!(builder.build().unwrap().is_empty());
+        let sample = proj.get_sample("1").unwrap();
+        assert!(sample.is_some());
+
+        let file_col = proj.samples.column("file").unwrap();
+        assert!(matches!(file_col.dtype(), DataType::List(_)));
+        assert!(file_col.get(0).unwrap() != AnyValue::Null);
     }
 }

@@ -3,14 +3,13 @@ use std::{
     ops::{Deref, DerefMut},
 };
 
-use indexmap::IndexMap;
 use polars::prelude::*;
 
 ///
-/// A single sample represented as a column-name to value map, in column order.
+/// A single sample represented as a column-name to value map.
 ///
 #[derive(Debug, Clone)]
-pub struct Sample<'a>(IndexMap<String, AnyValue<'a>>);
+pub struct Sample<'a>(HashMap<String, AnyValue<'a>>);
 
 impl<'a> Sample<'a> {
     ///
@@ -26,10 +25,12 @@ impl<'a> Sample<'a> {
     /// A `Sample` containing column-name to value pairs for the given row.
     ///
     pub fn from_dataframe_row(df: &'a DataFrame, row_index: usize) -> PolarsResult<Self> {
-        let mut sample = IndexMap::new();
+        let mut sample = HashMap::new();
 
-        for column in df.columns() {
-            sample.insert(column.name().to_string(), column.get(row_index)?);
+        for (col_name, series) in df.columns().iter().enumerate() {
+            let column_name = df.get_column_names()[col_name].to_string();
+            let value = series.get(row_index)?;
+            sample.insert(column_name, value);
         }
 
         Ok(Sample(sample))
@@ -57,7 +58,7 @@ impl<'a> Sample<'a> {
             return Self::from_dataframe_row(df, row_indexs[0]);
         }
 
-        let mut sample = IndexMap::new();
+        let mut sample = HashMap::new();
 
         for (col_idx, series) in df.columns().iter().enumerate() {
             let column_name = df.get_column_names()[col_idx].to_string();
@@ -97,7 +98,7 @@ impl<'a> Sample<'a> {
 }
 
 impl<'a> Deref for Sample<'a> {
-    type Target = IndexMap<String, AnyValue<'a>>;
+    type Target = HashMap<String, AnyValue<'a>>;
 
     fn deref(&self) -> &Self::Target {
         &self.0
@@ -154,7 +155,7 @@ impl<'a> Iterator for SamplesIter<'a> {
             return None;
         }
 
-        let mut attributes = IndexMap::new();
+        let mut attributes = HashMap::new();
 
         // iterate over the columns of the dataframe
         for (i, series) in self.df.columns().iter().enumerate() {

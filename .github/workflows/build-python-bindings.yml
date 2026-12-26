@@ -7,11 +7,6 @@ name: Build and publish wheels and sdist to PyPI
 
 on:
   workflow_dispatch:
-    inputs:
-      publish:
-        description: 'Publish to PyPI. Leave unchecked to only build the wheels'
-        type: boolean
-        default: false
 
 permissions:
   contents: read
@@ -25,8 +20,7 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        target: [x86_64, aarch64]
-        platform: [manylinux_2_28, musllinux_1_2]
+        target: [x86_64]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -39,11 +33,11 @@ jobs:
           target: ${{ matrix.target }}
           args: --release --out dist --find-interpreter
           sccache: 'true'
-          manylinux: ${{ matrix.platform }}
+          manylinux: manylinux_2_28
       - name: Upload wheels
         uses: actions/upload-artifact@v4
         with:
-          name: wheels-linux-${{ matrix.target }}-${{ matrix.platform }}
+          name: wheels-linux-${{ matrix.target }}
           path: ./peprs-py/dist
 
   windows:
@@ -111,7 +105,6 @@ jobs:
 
   release:
     name: Release
-    if: ${{ inputs.publish }}
     runs-on: ubuntu-latest
     environment: release
     permissions:
@@ -121,12 +114,13 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           path: ./peprs-py/dist
+          merge-multiple: true
       - name: List contents
         run: |
           echo "Contents of dist/"
           ls -l ./peprs-py/dist/
       - name: Publish to PyPI
-        uses: PyO3/maturin-action@v1
+        uses: pypa/gh-action-pypi-publish@release/v1
         with:
-          command: upload
-          args: --non-interactive --skip-existing ./peprs-py/dist/wheels-*/*
+          packages-dir: peprs-py/dist
+          skip-existing: true

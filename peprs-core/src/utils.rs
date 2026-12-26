@@ -17,7 +17,6 @@ pub fn any_value_to_json(any_value: AnyValue) -> Value {
         AnyValue::Null => Value::Null,
         AnyValue::Boolean(b) => Value::Bool(b),
         AnyValue::String(s) => Value::String(s.to_string()),
-        AnyValue::StringOwned(s) => Value::String(s.to_string()),
         AnyValue::Float32(f) => Value::from(f),
         AnyValue::Float64(f) => Value::from(f),
         AnyValue::Int8(i) => Value::from(i),
@@ -42,34 +41,26 @@ static RE_BRACE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\{([^}]+)\}").u
 /// e.g., `"/path/{sample_name}.bam"` becomes
 /// `concat_str([lit("/path/"), col("sample_name"), lit(".bam")])`.
 ///
-/// Environment variables (e.g. `${HOME}`) are expanded before parsing. A
-/// placeholder naming a column the table lacks stays in the text as `{column}`.
+/// Environment variables (e.g. `${HOME}`) are expanded before parsing.
 ///
 /// # Arguments
 ///
 /// * `template` - The template string with `{column}` placeholders.
-/// * `schema` - Schema of the table the expression will run on.
-/// * `typed` - When `false`, a null cell also stays as `{column}`, and an unset
-///   environment variable stays as written.
 ///
 /// # Returns
 ///
 /// A polars `Expr` that concatenates literal and column references.
 ///
-pub fn build_derive_template_expr(
-    template: &str,
-    schema: &Schema,
-    typed: bool,
-) -> Result<Expr, PolarsError> {
+pub fn build_derive_template_expr(template: &str) -> Result<Expr, PolarsError> {
     // expand environment variables like `${HOME}` first.
-    // Missing env vars only produce a warning and are replaced with an empty string,
-    // or left as written when `typed` is false.
+    // Missing env vars only produce a warning and are replaced with an empty string;
+    // leaving the literal `${VAR}` would make the downstream `{...}` column parser
+    // match `{VAR}` as a (nonexistent) column and fail.
     let expanded_template = shellexpand::full_with_context_no_errors(
         template,
         || std::env::var("HOME").ok(),
         |var: &str| match std::env::var(var) {
             Ok(val) => Some(val),
-            Err(_) if !typed => None,
             Err(_) => {
                 warn!(
                     "Env var '${{{}}}' in template '{}' is not set; substituting empty string",
@@ -95,15 +86,7 @@ pub fn build_derive_template_expr(
             parts.push(lit(literal_part.to_string()));
         }
 
-        parts.push(if !schema.contains(col_name.as_str()) {
-            lit(full_match.as_str())
-        } else if typed {
-            col(col_name.as_str())
-        } else {
-            col(col_name.as_str())
-                .cast(DataType::String)
-                .fill_null(lit(full_match.as_str()))
-        });
+        parts.push(col(col_name.as_str()));
 
         last_match_end = full_match.end();
     }
@@ -126,70 +109,6 @@ pub fn extract_template_columns(template: &str) -> Vec<String> {
         .captures_iter(template)
         .map(|cap| cap.get(1).unwrap().as_str().to_string())
         .collect()
-}
-
-/// Convert a config value, such as one under `append`, into a polars literal.
-pub fn json_to_lit(value: &Value) -> PolarsResult<Expr> {
-    fn to_any_value(value: &Value) -> PolarsResult<AnyValue<'static>> {
-        Ok(match value {
-            Value::Null => AnyValue::Null,
-            Value::Bool(b) => AnyValue::Boolean(*b),
-            Value::Number(n) => match n.as_i64() {
-                Some(i) => AnyValue::Int64(i),
-                None => AnyValue::Float64(n.as_f64().unwrap_or(f64::NAN)),
-            },
-            Value::String(s) => AnyValue::StringOwned(s.as_str().into()),
-            Value::Array(items) => {
-                let items = items
-                    .iter()
-                    .map(to_any_value)
-                    .collect::<PolarsResult<Vec<_>>>()?;
-                AnyValue::List(Series::from_any_values(PlSmallStr::EMPTY, &items, false)?)
-            }
-            Value::Object(_) => {
-                polars_bail!(InvalidOperation: "a nested map is not a valid sample value: {value}")
-            }
-        })
-    }
-    let value = to_any_value(value)?;
-    Ok(lit(Scalar::new(value.dtype(), value)))
-}
-
-/// Expand one path pattern the way Python's `glob.glob` does: sorted matches,
-/// or the pattern itself when nothing matches.
-pub fn expand_glob(pattern: &str) -> Vec<String> {
-    let mut paths: Vec<String> = Vec::new();
-    if pattern.contains(['*', '[']) {
-        let options = glob::MatchOptions {
-            require_literal_leading_dot: true,
-            ..Default::default()
-        };
-        // the glob crate drops a leading `./`, and reads `**` as any depth
-        let prefix = if pattern.starts_with("./") { "./" } else { "" };
-        if let Ok(matches) = glob::glob_with(&pattern.replace("**", "*"), options) {
-            paths.extend(
-                matches
-                    .flatten()
-                    .map(|path| format!("{prefix}{}", path.display())),
-            );
-        }
-        paths.sort();
-    }
-    if paths.is_empty() {
-        paths.push(pattern.to_string());
-    }
-    paths
-}
-
-/// Turn the `name` column into text, if the table has one.
-pub fn cast_to_text(mut df: DataFrame, name: &str) -> PolarsResult<DataFrame> {
-    if let Ok(column) = df.column(name)
-        && !column.dtype().is_nested()
-    {
-        let column = column.cast(&DataType::String)?;
-        df.with_column(column)?;
-    }
-    Ok(df)
 }
 
 /// Convert a single JSON object into a one-row DataFrame.
@@ -240,50 +159,31 @@ pub fn resolve_yaml_to_dataframe(path: &Path) -> Result<DataFrame, Error> {
     Ok(df)
 }
 
-/// Rows to read when guessing column types. Zero makes every column text.
-fn infer_schema_length(typed: bool) -> Option<usize> {
-    Some(if typed { 10_000 } else { 0 })
-}
-
-/// The cell separator of a table: a tab for a `.tsv` file, otherwise a comma.
-fn separator(path: &Path) -> u8 {
-    if path.extension().is_some_and(|ext| ext == "tsv") {
-        b'\t'
-    } else {
-        b','
+/// Build a CSV dtype-overwrite schema forcing `cols` to `String`.
+/// Names absent from the file are ignored. Returns `None` if `cols` is empty.
+pub fn string_index_schema(cols: &[String]) -> Option<SchemaRef> {
+    if cols.is_empty() {
+        return None;
     }
-}
-
-/// Make the reader keep the `names` columns as text, so that sample `007` does not
-/// become `7`.
-fn as_text(names: &[String]) -> Option<SchemaRef> {
-    let fields = names
-        .iter()
-        .map(|name| Field::new(name.as_str().into(), DataType::String));
-    Some(Arc::new(Schema::from_iter(fields)))
-}
-
-/// Read a local CSV or TSV file, keeping the `names` columns as text. With `typed`
-/// false, every cell is text and a blank cell is empty text rather than null.
-pub fn read_csv_file(path: &Path, typed: bool, names: &[String]) -> PolarsResult<DataFrame> {
-    LazyCsvReader::new(PlRefPath::new(path.to_str().unwrap()))
-        .with_separator(separator(path))
-        .with_dtype_overwrite(as_text(names))
-        .with_has_header(true)
-        .with_infer_schema_length(infer_schema_length(typed))
-        .with_missing_is_null(typed)
-        .finish()?
-        .collect()
+    let mut schema = Schema::default();
+    for c in cols {
+        schema.with_column(PlSmallStr::from_str(c), DataType::String);
+    }
+    Some(Arc::new(schema))
 }
 
 /// Resolve a CSV path: try local file first, then fetch as URL via ureq.
-pub fn resolve_csv_to_dataframe(
-    path: &Path,
-    typed: bool,
-    names: &[String],
-) -> Result<DataFrame, Error> {
+pub fn resolve_csv_to_dataframe(path: &Path, string_cols: &[String]) -> Result<DataFrame, Error> {
+    let overwrite = string_index_schema(string_cols);
+
     if path.exists() {
-        return Ok(read_csv_file(path, typed, names)?);
+        let df = LazyCsvReader::new(PlRefPath::new(path.to_str().unwrap()))
+            .with_has_header(true)
+            .with_infer_schema_length(Some(10_000))
+            .with_dtype_overwrite(overwrite)
+            .finish()?
+            .collect()?;
+        return Ok(df);
     }
 
     #[cfg(feature = "native")]
@@ -303,13 +203,8 @@ pub fn resolve_csv_to_dataframe(
         let cursor = Cursor::new(bytes);
         let df = CsvReadOptions::default()
             .with_has_header(true)
-            .with_infer_schema_length(infer_schema_length(typed))
-            .with_schema_overwrite(as_text(names))
-            .map_parse_options(|options| {
-                options
-                    .with_missing_is_null(typed)
-                    .with_separator(separator(path))
-            })
+            .with_infer_schema_length(Some(10_000))
+            .with_schema_overwrite(overwrite)
             .into_reader_with_file_handle(cursor)
             .finish()?;
 
@@ -504,10 +399,6 @@ mod tests {
     use super::*;
     use rstest::rstest;
 
-    fn sample_name_schema() -> Schema {
-        Schema::from_iter([Field::new("sample_name".into(), DataType::String)])
-    }
-
     #[test]
     fn missing_env_var_does_not_error() {
         let missing = "PEPRS_DEFINITELY_NOT_SET_XYZ_123";
@@ -516,8 +407,8 @@ mod tests {
             std::env::remove_var(missing);
         }
         let template = format!("/prefix/${{{}}}/{{sample_name}}.bam", missing);
-        let expr = build_derive_template_expr(&template, &sample_name_schema(), true)
-            .expect("missing env var should warn, not error");
+        let expr =
+            build_derive_template_expr(&template).expect("missing env var should warn, not error");
         // missing env vars are substituted with empty string, so the unresolved
         // name must NOT appear as a column reference in the resulting expression.
         let debug = format!("{:?}", expr);
@@ -532,12 +423,8 @@ mod tests {
         unsafe {
             std::env::set_var("PEPRS_TEST_VAR_PRESENT", "resolved");
         }
-        let expr = build_derive_template_expr(
-            "/x/${PEPRS_TEST_VAR_PRESENT}/{sample_name}",
-            &sample_name_schema(),
-            true,
-        )
-        .expect("present env var should expand");
+        let expr = build_derive_template_expr("/x/${PEPRS_TEST_VAR_PRESENT}/{sample_name}")
+            .expect("present env var should expand");
         let debug = format!("{:?}", expr);
         assert!(debug.contains("resolved"));
         assert!(!debug.contains("PEPRS_TEST_VAR_PRESENT"));

@@ -13,8 +13,6 @@ class Sample:
     ``keys()``, ``values()``, ``items()``, ``get()`` methods.
     """
 
-    def __init__(self, attributes: Dict[str, Any]) -> None: ...
-
     def __getitem__(self, key: str) -> Any:
         """Get a sample attribute by key.
 
@@ -115,13 +113,10 @@ class Project:
 
     def __init__(
         self,
-        path: Optional[Union[str, os.PathLike]] = None,
+        path: Union[str, os.PathLike],
         amendments: Optional[List[str]] = None,
         sample_table_index: Optional[str] = None,
         subsample_table_index: Optional[List[str]] = None,
-        *,
-        typed: bool = True,
-        expand_globs: bool = False,
     ) -> None:
         """
         Create a new Project from a YAML config, CSV file path, or PEPhub registry path.
@@ -129,17 +124,10 @@ class Project:
 
         :param path: path to a .yaml/.yml config, a .csv sample table, or a
             PEPHub registry path. Accepts a ``str`` or any ``os.PathLike``
-            (e.g. ``pathlib.Path``). Left out, the project is empty
+            (e.g. ``pathlib.Path``)
         :param amendments: list of amendment names to activate
         :param sample_table_index: column name to use as the sample index
         :param subsample_table_index: column names for subsample table indices
-        :param typed: pass ``False`` to get the sample values peppy gives: cells
-            stay text (``"007"``, not ``7``), blank cells are ``""``, attributes a
-            sample does not have are left out, and single values are not wrapped
-            in lists
-        :param expand_globs: expand ``*`` and ``[`` in derived paths to the
-            matching files. Keep this off for PEPs you do not trust: a source such
-            as ``/etc/*`` puts the names of local files into the samples
         """
         ...
 
@@ -170,22 +158,13 @@ class Project:
         ...
 
     @classmethod
-    def from_dict(
-        cls,
-        pep_dictionary: Dict[str, Any],
-        *,
-        typed: bool = True,
-        expand_globs: bool = False,
-    ) -> "Project":
+    def from_dict(cls, pep_dictionary: Dict[str, Any]) -> "Project":
         """Create a Project from a Python dict.
 
         :param pep_dictionary: dict with keys "config", "samples", and optionally "subsamples".
             "config" should be a dict of project config.
             "samples" should be a list of sample dicts.
             "subsamples" should be a list of lists of subsample dicts.
-        :param typed: see :class:`Project`. Values keep the types they have in the
-            dict either way, except that a column mixing text and numbers becomes text
-        :param expand_globs: see :class:`Project`
         """
         ...
 
@@ -310,12 +289,22 @@ class Project:
         """
         ...
 
-    def activate_amendments(self, amendments: Union[str, List[str]]) -> None:
+    def activate_amendments(self, amendments: List[str]) -> None:
         """Activate one or more amendments, reloading the project from its config.
 
         :param amendments: amendment names to activate
         :raises ValueError: if the PEP defines no amendments, was not loaded
             from a config file, or names an amendment that does not exist
+        """
+        ...
+
+    def deactivate_amendments(self) -> None:
+        """Deactivate all amendments, reloading the base project from its config.
+
+        Reverts the project to its original, unamended state. If no amendment is
+        active, this simply reloads the base project.
+
+        :raises RuntimeError: if the project was not loaded from a config file
         """
         ...
 

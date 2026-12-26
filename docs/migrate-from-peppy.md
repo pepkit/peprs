@@ -2,32 +2,8 @@
 
 `peprs` is a ground-up rewrite of [peppy](https://pep.databio.org/peppy/) in Rust.
 It reads the same PEPs and follows the same [specification](https://pep.databio.org/spec/specification/), but under the hood almost everything is new: a Rust core, sample tables stored in [Polars](https://pola.rs), and real column types.
-`peprs.Project` itself is not a drop-in replacement for `peppy.Project`, but the `peprs.peppy` module covers the common calls.
-This page starts with that module, then shows exactly what is different in `peprs.Project`, how to update your code, and why we made these choices.
-
-## Drop-in module
-
-Change the import and leave the rest of the code alone:
-
-```python
-from peprs import peppy  # was: import peppy
-
-project = peppy.Project("project_config.yaml")
-```
-
-`peppy.Project` takes peppy's arguments and gives peppy's sample values. It is a subclass of `peprs.Project`, so tools that expect one of those accept it.
-
-- **Covered:** `Project(cfg, ...)`, an empty `Project()`, `from_pandas`, `from_dict`, `to_dict`, `samples` as a list, and `sample_table` as a pandas DataFrame.
-- **Not covered:** `from_sample_yaml` and `from_pephub` (they return a plain `peprs.Project`), editing samples, merging repeated sample names, amendments that change config keys other than the tables and the modifiers, `deactivate_amendments`, the `amendments`, `config_file` and `sample_table_index` attributes, `project[...]`, `peppy.const`, `peppy.utils` and `peppy.exceptions`, the eido and PEPhub client modules, and private methods such as `_from_dict`.
-
-Because a column has one type, a numeric column with blank cells becomes text when it comes from a DataFrame or a dictionary, and a one-item list comes back as its value when other samples have a single value in that column.
-
-Like peppy, this module expands wildcards in derived paths. Do not use it for PEPs you do not trust.
-
-## Peppy's values from `peprs.Project`
-
-To get the same sample values as peppy, load the PEP with `Project(path, typed=False)`. That undoes rows 3, 5 and 13 below in `samples`, `get_sample()` and `to_dict()`.
-Add `expand_globs=True` to expand `*` and `[` in derived paths to the matching files, as peppy does. Leave it off for PEPs you do not trust, because it puts the names of local files into the samples.
+Most code moves over with small changes, but the Python API is not a drop-in replacement.
+This page shows exactly what is different, how to update your code, and why we made these choices.
 
 ## What changed
 
@@ -35,17 +11,17 @@ Add `expand_globs=True` to expand `*` and `[` in derived paths to the matching f
 |---|---|---|---|
 | **1. Sample table storage** | pandas DataFrame | [Polars](https://pola.rs) DataFrame | Polars is the native format, so no conversion is needed.<br>**Fix:** Use `project.to_polars()` to get the processed samples |
 | **2. pandas support** | `project.sample_table` (pandas) | `project.to_pandas()`. `project.sample_table` is **deprecated** and will be removed | `sample_table` emits a `DeprecationWarning`.<br>**Fix:** Replace `sample_table` with `to_polars()`, or with `to_pandas()`. `to_pandas()` and `sample_table` work only when pandas is installed |
-| **3. Column types** | every value is a string | Polars **guesses types** from the CSV: `int`, `float`, `bool`, `str` | `"rep" + row["rep"]` raises `TypeError`. `"01"` becomes `1`, `TRUE` becomes `True`, and `== "1"` comparisons become `False`.<br>**Fix:** Convert to a string where you need text (`str(x)`, `pl.col("x").cast(pl.String)`). Sample names always stay text. In other columns, leading zeros are lost when the file is read, and casting doesn't bring them back (`1` → `"1"`, not `"01"`). To keep every cell as text, use `typed=False` |
+| **3. Column types** | every value is a string | Polars **guesses types** from the CSV: `int`, `float`, `bool`, `str` | `"rep" + row["rep"]` raises `TypeError`. `"01"` becomes `1`, `TRUE` becomes `True`, and `== "1"` comparisons become `False`.<br>**Fix:** Convert to a string where you need text (`str(x)`, `pl.col("x").cast(pl.String)`). Leading zeros are lost when the file is read, and casting doesn't bring them back (`1` → `"1"`, not `"01"`) |
 | **4. Schema types** (follows from 3) | `type: string` passes for `0`, `1`; `type: integer` fails | `type: string` **fails** for numeric columns; `type: integer` passes | Existing eido schemas can fail with `type_mismatch`.<br>**Fix:** Use the type the data actually has, or `anyOf: [{type: string}, {type: integer}]` |
-| **5. Subsample (multi-value) columns** | several values → `list`, one value → `str` | `to_pandas()`: always a `numpy.ndarray`, even for one value (`array(['a.fq'])`). `to_polars()`: a `List` column. `Sample.attr`: always a `list`, even for one value (`['a.fq']`) | A column has one type. When some samples have several values, the column's type is a list, so every cell in it is a list, even when it holds one value. `isinstance(x, list)`, `x.endswith(...)`, `x == "..."` and `f"{x}"` behave differently.<br>**Fix:** Treat the cell as a list everywhere: `list(x)`, `x[0]`. Or use `typed=False`, where only samples with subsample rows get lists |
-| **6. Pickling** | `Project` and `Sample` can be pickled and deep-copied | the same (peprs 0.3.0 raised `TypeError`) | None |
+| **5. Subsample (multi-value) columns** | several values → `list`, one value → `str` | `to_pandas()`: always a `numpy.ndarray`, even for one value (`array(['a.fq'])`). `to_polars()`: a `List` column. `Sample.attr`: always a `list`, even for one value (`['a.fq']`) | A column has one type. When some samples have several values, the column's type is a list, so every cell in it is a list, even when it holds one value. `isinstance(x, list)`, `x.endswith(...)`, `x == "..."` and `f"{x}"` behave differently.<br>**Fix:** Treat the cell as a list everywhere: `list(x)`, `x[0]` |
+| **6. Pickling** | `Project` and `Sample` can be pickled and deep-copied | **Cannot be pickled** (`TypeError: cannot pickle 'builtins.Project'`). `copy.deepcopy` also fails | Fails when a `Project` or `Sample` is sent to another process (for example with `multiprocessing`), or anywhere it has to be pickled or copied.<br>**Fix:** Pass plain data instead: `sample.to_dict()`, `project.to_dict()`, or the DataFrame from `to_polars()`. All of these can be pickled |
 | **7. Duplicate sample names** | rows with the same name are merged into one sample, with list values | **Not merged in the table.** `to_polars()`, `to_pandas()` and `samples` keep separate rows, and peprs logs a warning. `get_sample()` and `get_samples()` **do merge** them (see the note below) | Merging in the table would turn almost every column into a list column, so column types would be hard to predict. `df.loc[name, col]` returns a `Series`, not a value.<br>**Fix:** Put the extra values in a [subsample table](/spec/howto-multi-value-attributes/) |
 | **8. Adding samples** | `add_samples(...)` updates the samples right away | `add_sample({...})` changes only the raw table | Without `reprocess()`, the new sample is missing from `to_polars()`, `samples` and `len()`.<br>**Fix:** Call `project.reprocess()` after `add_sample` |
 | **9. Editing the config** | editing `config` does not re-apply the modifiers | editing `project.config[...]` saves the config but does not re-apply the modifiers | Modifier changes don't show up in the samples until `reprocess()`.<br>**Fix:** Call `project.reprocess()` after changing `sample_modifiers` or other structural keys |
 | **10. Amendments** | `activate_amendments(...)` (str or list), `deactivate_amendments()`, `amendments` property, `list_amendments` property | `Project(path, amendments=[...])`, `activate_amendments([...])` (list only), `list_amendments()` (a **method**). No `deactivate_amendments()` | `activate_amendments` reloads the project from its config file, so **in-memory edits are lost** (added samples, config changes).<br>**Fix:** Pass a list. Call `list_amendments()` with brackets. To deactivate, load the project again |
 | **11. `subsample_table`** | pandas DataFrame | Polars DataFrame, or `None` if the project has no subsamples | pandas-only calls fail.<br>**Fix:** Use Polars methods, or `.to_pandas()` |
 | **12. `$VAR` in the `sample_table` path** | `sample_table: $DATA/samples.csv` is expanded | not expanded: Polars reads the path as written | Loading fails with `No such file or directory`.<br>**Fix:** Give `sample_table` a relative or absolute path. `$VAR` still works in `derive` sources |
-| **13. Empty cells** | `''` (empty string). In merged subsample columns: `NaN` | `None` in `to_polars()` (null) and in `Sample` attributes. `NaN` in `to_pandas()` | `x == ""` checks become `False`.<br>**Fix:** Check for missing values instead: `x is None`, `pd.isna(x)`, or `pl.col("x").is_null()`. With `typed=False`, a blank cell is `''` |
+| **13. Empty cells** | `''` (empty string). In merged subsample columns: `NaN` | `None` in `to_polars()` (null) and in `Sample` attributes. `NaN` in `to_pandas()` | `x == ""` checks become `False`.<br>**Fix:** Check for missing values instead: `x is None`, `pd.isna(x)`, or `pl.col("x").is_null()` |
 | **14. Paths in `config`** | `config["sample_table"]` is an absolute path | `config["sample_table"]` is the path as written in the config, usually relative to the config file | Opening that path from another working directory fails.<br>**Fix:** Resolve it against the config file's folder: `Path(config_file).parent / project.config["sample_table"]` |
 
 !!! warning "Duplicate sample names: the table and `get_sample` give different results"

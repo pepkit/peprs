@@ -15,10 +15,6 @@ pub fn validate(project: &Project, schema_path: &str) -> Result<()> {
 }
 
 /// Validate a PEP project against a pre-loaded eido schema.
-///
-/// Files are checked only for a `tangible` list at the top level of the schema. As in
-/// eido, a list under `properties.samples.items` is left to [`validate_input_files`], so
-/// a project can be validated on a computer that does not have its files.
 pub fn validate_with_schema(project: &Project, schema: &EidoSchema) -> Result<()> {
     let mut all_errors = Vec::new();
 
@@ -35,13 +31,7 @@ pub fn validate_with_schema(project: &Project, schema: &EidoSchema) -> Result<()
     }
 
     // File validation runs after schema validation passes
-    let top_level = schema
-        .raw
-        .get("tangible")
-        .and_then(|names| names.as_array());
-    if top_level.is_some_and(|names| !names.is_empty()) {
-        validate::validate_input_files(project, schema)?;
-    }
+    validate::validate_input_files(project, schema)?;
 
     Ok(())
 }

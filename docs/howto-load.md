@@ -136,7 +136,7 @@ If you leave out `:tag`, the `default` tag is used.
     project = peprs.Project("databio/example:default")
     ```
 
-    `Project()` loads `path` from PEPHub when it isn't a `.yaml`, `.yml`, `.csv`, or `.tsv` file.
+    `Project()` loads `path` from PEPHub when it isn't a `.yaml`, `.yml`, or `.csv` file.
     To make it explicit, use `peprs.Project.from_pephub("databio/example:default")`.
 
 === "Wasm"

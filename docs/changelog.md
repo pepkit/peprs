@@ -2,28 +2,6 @@
 
 This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html) and [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) format.
 
-## [0.4.0] - 2026-12-24
-### Added:
-- `typed=False` for `Project(...)` and `from_dict` gives the sample values peppy gives: cells stay text, blank cells are empty text, and single values are not wrapped in lists.
-- `expand_globs=True` for `Project(...)` expands `*` and `[` in derived paths to the matching files. `from_dict` takes it too.
-- `peprs.peppy`: a `Project` that takes peppy's calls and gives peppy's sample values. Use `from peprs import peppy` in place of `import peppy`.
-- `.tsv` files load wherever `.csv` files do.
-- `Project` and `Sample` can be pickled and deep-copied.
-- Wheels for Linux on ARM (`aarch64`) and for Alpine (`musllinux`).
-- `Project()` with no path gives an empty project, and Python code can subclass `peprs.Project`.
-
-### Changed:
-- Sample and subsample names are always text: `1` in a table is now `"1"`, and `007` keeps its zeros.
-- The text of an `EidoValidationError` lists each error with its path and samples.
-
-### Fixed:
-- `validate_input_files` checks the `tangible` and `files` attributes listed under `properties.samples.items`, where the eido specification puts them. `validate_project` still checks files only for a `tangible` list at the top level of the schema.
-- An `imply` rule that changes the attribute its own `if` tests now sets every value in `then`.
-- `duplicate`, `append` and `imply` add attributes in the order the config lists them, so chained `duplicate` rules give the same result every time. A `Sample` keeps its attributes in column order.
-- `from_dict` accepts a column that holds a list for some samples and a single value for others, and columns that first appear or change type after row 100.
-- A `derive` source naming a column the table lacks keeps `{name}` in the text instead of failing.
-- These configs now load: no `pep_version`, a numeric `description`, `sample_modifiers` without a `sample_table`, `append` and `imply` with a list, number or boolean, and `remove`, `duplicate` or `derive` naming a missing column.
-
 ## [0.3.0] - 2026-11-23
 ### Added:
 - `Project(path)` now falls back to loading `path` as a PEPHub registry (e.g. `"namespace/name:tag"`) when it is not a local YAML/CSV file.

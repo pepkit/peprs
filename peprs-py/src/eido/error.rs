@@ -13,10 +13,11 @@ pyo3::create_exception!(peprs.eido, PathAttrNotFoundError, PyException);
 pub fn eido_error_to_pyerr(py: Python<'_>, err: EidoError) -> PyErr {
     match err {
         EidoError::Validation(errors) => {
-            let grouped = group_errors(&errors);
-            let py_err = EidoValidationError::new_err(format_validation_errors(&grouped));
+            let grouped = build_grouped_errors(py, &errors);
+            let msg = format_grouped_summary(&errors);
+            let py_err = EidoValidationError::new_err(msg);
             let val = py_err.value(py);
-            let _ = val.setattr("errors_by_type", build_grouped_errors(py, &grouped));
+            let _ = val.setattr("errors_by_type", grouped);
             py_err
         }
         EidoError::MissingFiles(files) => {
@@ -59,12 +60,13 @@ struct GroupedEntry {
     sample_names: Vec<String>,
 }
 
-/// Group errors by category, then by path and message, collecting sample names.
-fn group_errors(errors: &[ValidationError]) -> BTreeMap<&'static str, Vec<GroupedEntry>> {
+fn build_grouped_errors<'py>(py: Python<'py>, errors: &[ValidationError]) -> Bound<'py, PyDict> {
+    // category -> [(path, message)] -> sample_names
     let mut categories: BTreeMap<&str, Vec<GroupedEntry>> = BTreeMap::new();
 
     for error in errors {
-        let entries = categories.entry(classify_error(error)).or_default();
+        let category = classify_error(error);
+        let entries = categories.entry(category).or_default();
 
         // Find existing entry with same (path, message)
         if let Some(entry) = entries
@@ -82,15 +84,9 @@ fn group_errors(errors: &[ValidationError]) -> BTreeMap<&'static str, Vec<Groupe
             });
         }
     }
-    categories
-}
 
-fn build_grouped_errors<'py>(
-    py: Python<'py>,
-    categories: &BTreeMap<&str, Vec<GroupedEntry>>,
-) -> Bound<'py, PyDict> {
     let result = PyDict::new(py);
-    for (category, entries) in categories {
+    for (category, entries) in &categories {
         let py_entries: Vec<_> = entries
             .iter()
             .map(|entry| {
@@ -109,42 +105,13 @@ fn build_grouped_errors<'py>(
     result
 }
 
-/// At most the first 200 characters, since a message can quote a whole cell.
-fn shorten(text: &str) -> String {
-    match text.char_indices().nth(200) {
-        Some((end, _)) => format!("{}...", &text[..end]),
-        None => text.to_string(),
+fn format_grouped_summary(errors: &[ValidationError]) -> String {
+    let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
+    for error in errors {
+        *counts.entry(classify_error(error)).or_default() += 1;
     }
-}
-
-/// The exception text: the number of errors, then one line for each. Long lists of
-/// samples and of errors are cut short; `errors_by_type` has all of them.
-fn format_validation_errors(categories: &BTreeMap<&str, Vec<GroupedEntry>>) -> String {
-    const MAX_SAMPLES: usize = 5;
-    const MAX_ERRORS: usize = 50;
-
-    let entries: Vec<&GroupedEntry> = categories.values().flatten().collect();
-    let mut text = format!("Validation failed with {} error(s):", entries.len());
-    for entry in entries.iter().take(MAX_ERRORS) {
-        text.push_str("\n  - ");
-        if !entry.path.is_empty() {
-            text.push_str(&format!("{}: ", entry.path));
-        }
-        text.push_str(&shorten(&entry.message));
-        let names = &entry.sample_names;
-        if !names.is_empty() {
-            let shown: Vec<_> = names.iter().take(MAX_SAMPLES).map(|n| shorten(n)).collect();
-            text.push_str(&format!(" (samples: {}", shown.join(", ")));
-            if names.len() > MAX_SAMPLES {
-                text.push_str(&format!(" and {} more", names.len() - MAX_SAMPLES));
-            }
-            text.push(')');
-        }
-    }
-    if entries.len() > MAX_ERRORS {
-        text.push_str(&format!("\n  ... and {} more", entries.len() - MAX_ERRORS));
-    }
-    text
+    let parts: Vec<String> = counts.iter().map(|(cat, n)| format!("{n} {cat}")).collect();
+    format!("Validation failed: {}", parts.join(", "))
 }
 
 fn format_missing_files(files: &[MissingFile]) -> String {
