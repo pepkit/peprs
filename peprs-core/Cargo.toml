@@ -20,6 +20,7 @@ tracing = { workspace = true }
 
 regex = "1.11.3"
 shellexpand = "3.1.1"
+indexmap = { version = "2", features = ["serde"] }
 ureq = { version = "3.1.2", optional = true }
 
 #chrono = "0.4.42"
