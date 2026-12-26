@@ -17,7 +17,8 @@ pub struct EidoSchema {
     pub project_schema: Option<Value>,
     /// Schema for validating individual sample records.
     pub sample_schema: Option<Value>,
-    /// Attributes that must point to files that exist on disk.
+    /// Attributes that must point to files that exist on disk. This and `files` are
+    /// read from `properties.samples.items` and from the top level.
     pub tangible: Vec<String>,
     /// Attributes that may point to files (optional existence).
     pub files: Vec<String>,
@@ -86,8 +87,20 @@ fn build_schema(raw: Value, base_dir: Option<&Path>) -> Result<EidoSchema> {
     let imports = resolve_imports(&raw, base_dir)?;
 
     // Extract tangible and files lists
-    let tangible = extract_string_array(&raw, TANGIBLE_KEY);
-    let files = extract_string_array(&raw, FILES_KEY);
+    let items = raw
+        .get("properties")
+        .and_then(|properties| properties.get(SAMPLES_KEY)?.get("items"));
+    let attributes = |key| {
+        let mut names = extract_string_array(&raw, key);
+        for name in items.map_or(vec![], |items| extract_string_array(items, key)) {
+            if !names.contains(&name) {
+                names.push(name);
+            }
+        }
+        names
+    };
+    let tangible = attributes(TANGIBLE_KEY);
+    let files = attributes(FILES_KEY);
 
     // Extract and preprocess project and sample schemas
     let (project_schema, sample_schema) = extract_schemas(&raw);

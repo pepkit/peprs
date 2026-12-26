@@ -48,13 +48,33 @@ use crate::consts::{
     SUBSAMPLE_TABLE_KEY,
 };
 
+fn default_pep_version() -> String {
+    DEFAULT_PEP_VERSION.to_string()
+}
+
+///
+/// Deserialize a description, turning a number or other non-text value into text.
+///
+fn deserialize_description<'de, D>(deserializer: D) -> std::result::Result<Option<String>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    Ok(match Value::deserialize(deserializer)? {
+        Value::Null => None,
+        Value::String(text) => Some(text),
+        other => Some(other.to_string()),
+    })
+}
+
 ///
 /// Top-level PEP project configuration parsed from a YAML file.
 ///
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct ProjectConfig {
+    #[serde(default = "default_pep_version")]
     pub pep_version: String,
     pub name: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_description")]
     pub description: Option<String>,
     pub sample_table: Option<String>,
     pub subsample_table: Option<SubsampleTable>,
@@ -232,7 +252,7 @@ impl ProjectConfig {
 impl Default for ProjectConfig {
     fn default() -> Self {
         Self {
-            pep_version: String::from(DEFAULT_PEP_VERSION),
+            pep_version: default_pep_version(),
             name: None,
             description: None,
             sample_table: None,

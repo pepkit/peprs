@@ -14,7 +14,7 @@ fn build_project(
     sst_index: &Option<String>,
     amendments: &Option<Vec<String>>,
 ) -> ProjectBuilder {
-    let mut builder = if path.ends_with(".csv") {
+    let mut builder = if path.ends_with(".csv") || path.ends_with(".tsv") {
         match Project::from_csv(path) {
             Ok(b) => b,
             Err(err) => {

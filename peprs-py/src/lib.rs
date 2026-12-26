@@ -46,7 +46,10 @@ fn register_const_keys(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("SAMPLE_TABLE_KEY", consts::SAMPLE_TABLE_KEY)?;
     m.add("SUBSAMPLE_TABLE_KEY", consts::SUBSAMPLE_TABLE_KEY)?;
     m.add("SAMPLE_TABLE_INDEX_KEY", consts::SAMPLE_TABLE_INDEX_KEY)?;
-    m.add("SUBSAMPLE_TABLE_INDEX_KEY", consts::SUBSAMPLE_TABLE_INDEX_KEY)?;
+    m.add(
+        "SUBSAMPLE_TABLE_INDEX_KEY",
+        consts::SUBSAMPLE_TABLE_INDEX_KEY,
+    )?;
     m.add("SAMPLE_MODIFIERS_KEY", consts::SAMPLE_MODIFIERS_KEY)?;
     m.add("PROJECT_MODIFIERS_KEY", consts::PROJECT_MODIFIERS_KEY)?;
     Ok(())

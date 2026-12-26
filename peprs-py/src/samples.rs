@@ -1,5 +1,4 @@
-use std::collections::HashMap;
-
+use indexmap::IndexMap;
 use peprs_core::sample::Sample;
 use pyo3::exceptions::{PyAttributeError, PyKeyError, PyRuntimeError};
 use pyo3::prelude::*;
@@ -9,7 +8,7 @@ use crate::utils::anyvalue_to_pyobject;
 
 /// Convert a peprs-core Sample into a PySample.
 pub fn sample_to_pysample(py: Python, sample: &Sample) -> PySample {
-    let inner: HashMap<String, Py<PyAny>> = sample
+    let inner: IndexMap<String, Py<PyAny>> = sample
         .iter()
         .map(|(k, v)| (k.clone(), anyvalue_to_pyobject(py, v)))
         .collect();
@@ -19,13 +18,23 @@ pub fn sample_to_pysample(py: Python, sample: &Sample) -> PySample {
 ///
 /// A single sample with both attribute and dict-style access.
 ///
-#[pyclass(name = "Sample")]
+#[pyclass(name = "Sample", module = "peprs")]
 pub struct PySample {
-    inner: HashMap<String, Py<PyAny>>,
+    inner: IndexMap<String, Py<PyAny>>,
 }
 
 #[pymethods]
 impl PySample {
+    #[new]
+    fn new(attributes: IndexMap<String, Py<PyAny>>) -> Self {
+        PySample { inner: attributes }
+    }
+
+    /// Lets `pickle` and `copy` rebuild the sample from its attributes.
+    fn __getnewargs__(&self, py: Python) -> PyResult<(Py<PyAny>,)> {
+        Ok((self.to_dict(py)?,))
+    }
+
     fn __getitem__(&self, py: Python, key: &str) -> PyResult<Py<PyAny>> {
         self.inner
             .get(key)
@@ -90,7 +99,7 @@ impl PySample {
     }
 
     fn to_dict(&self, py: Python) -> PyResult<Py<PyAny>> {
-        let map: HashMap<String, Py<PyAny>> = self
+        let map: IndexMap<String, Py<PyAny>> = self
             .inner
             .iter()
             .map(|(k, v)| (k.clone(), v.clone_ref(py)))
@@ -123,7 +132,9 @@ impl PySamplesIter {
             return Ok(None);
         }
 
-        let sample_result = Sample::from_dataframe_row(&project.inner.samples, self.index);
+        let sample_result = project
+            .inner
+            .read_sample(&project.inner.samples, self.index);
         self.index += 1;
 
         match sample_result {
@@ -141,7 +152,9 @@ impl PySamplesIter {
                 "sample index out of range",
             ));
         }
-        let sample = Sample::from_dataframe_row(&project.inner.samples, idx as usize)
+        let sample = project
+            .inner
+            .read_sample(&project.inner.samples, idx as usize)
             .map_err(|e| PyRuntimeError::new_err(e.to_string()))?;
         Ok(sample_to_pysample(py, &sample))
     }
