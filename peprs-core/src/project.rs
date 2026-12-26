@@ -2182,14 +2182,14 @@ mod tests {
     #[rstest]
     fn reprocess_applies_config_change(basic_pep: &'static str) {
         use crate::config::SampleModifiers;
-        use std::collections::HashMap;
+        use indexmap::IndexMap;
 
         let mut proj = Project::from_config(basic_pep).build().unwrap();
         // basic pep has no `read_type` column before any modifier is applied
         assert!(proj.samples.column("read_type").is_err());
 
         // add an APPEND modifier to the in-memory config, then reprocess
-        let mut append = HashMap::new();
+        let mut append = IndexMap::new();
         append.insert("read_type".to_string(), "SINGLE".to_string());
         proj.config.as_mut().unwrap().sample_modifiers = Some(SampleModifiers {
             remove: None,

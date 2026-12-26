@@ -1,4 +1,5 @@
 use crate::error::Result;
+use indexmap::IndexMap;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 use std::collections::HashMap;
@@ -89,9 +90,7 @@ where
         Value::Object(_) => Err(E::custom(format!(
             "sample modifier '{key}' cannot be a map; a modifier sets one value per sample."
         ))),
-        Value::Null => Err(E::custom(format!(
-            "sample modifier '{key}' has no value."
-        ))),
+        Value::Null => Err(E::custom(format!("sample modifier '{key}' has no value."))),
     }
 }
 
@@ -101,11 +100,11 @@ where
 ///
 fn deserialize_modifier_map<'de, D>(
     deserializer: D,
-) -> std::result::Result<HashMap<String, String>, D::Error>
+) -> std::result::Result<IndexMap<String, String>, D::Error>
 where
     D: Deserializer<'de>,
 {
-    HashMap::<String, Value>::deserialize(deserializer)?
+    IndexMap::<String, Value>::deserialize(deserializer)?
         .into_iter()
         .map(|(key, value)| modifier_value_to_string(&key, value).map(|text| (key, text)))
         .collect()
@@ -116,11 +115,11 @@ where
 ///
 fn deserialize_opt_modifier_map<'de, D>(
     deserializer: D,
-) -> std::result::Result<Option<HashMap<String, String>>, D::Error>
+) -> std::result::Result<Option<IndexMap<String, String>>, D::Error>
 where
     D: Deserializer<'de>,
 {
-    Option::<HashMap<String, Value>>::deserialize(deserializer)?
+    Option::<IndexMap<String, Value>>::deserialize(deserializer)?
         .map(|raw| {
             raw.into_iter()
                 .map(|(key, value)| modifier_value_to_string(&key, value).map(|text| (key, text)))
@@ -176,8 +175,8 @@ pub enum SubsampleTableIndex {
 pub struct SampleModifiers {
     pub remove: Option<Vec<String>>,
     #[serde(default, deserialize_with = "deserialize_opt_modifier_map")]
-    pub append: Option<HashMap<String, String>>,
-    pub duplicate: Option<HashMap<String, String>>,
+    pub append: Option<IndexMap<String, String>>,
+    pub duplicate: Option<IndexMap<String, String>>,
     pub imply: Option<Vec<ImplyRule>>,
     pub derive: Option<DeriveRule>,
 }
@@ -190,7 +189,7 @@ pub struct ImplyRule {
     #[serde(rename = "if")]
     pub if_condition: HashMap<String, ImplyCondition>,
     #[serde(rename = "then", deserialize_with = "deserialize_modifier_map")]
-    pub then_action: HashMap<String, String>,
+    pub then_action: IndexMap<String, String>,
 }
 
 ///
