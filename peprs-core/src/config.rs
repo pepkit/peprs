@@ -1,9 +1,8 @@
 use crate::error::Result;
+use indexmap::IndexMap;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 use std::collections::HashMap;
-
-use indexmap::IndexMap;
 use std::path::Path;
 
 ///
@@ -44,7 +43,11 @@ fn normalize_subsample_table_index(value: Value) -> Result<Option<Vec<String>>> 
     }))
 }
 
-use crate::consts::DEFAULT_PEP_VERSION;
+use crate::consts::{
+    DEFAULT_PEP_VERSION, DESCRIPTION_KEY, NAME_KEY, PEP_VERSION_KEY, PROJECT_MODIFIERS_KEY,
+    SAMPLE_MODIFIERS_KEY, SAMPLE_TABLE_INDEX_KEY, SAMPLE_TABLE_KEY, SUBSAMPLE_TABLE_INDEX_KEY,
+    SUBSAMPLE_TABLE_KEY,
+};
 
 fn default_pep_version() -> String {
     DEFAULT_PEP_VERSION.to_string()
@@ -62,6 +65,67 @@ where
         Value::String(text) => Some(text),
         other => Some(other.to_string()),
     })
+}
+
+///
+/// A sample modifier sets a single value per sample, so its value must be a scalar.
+/// A string is used as-is; a number or boolean is accepted and stored as text. A
+/// list (or map) is rejected with a clear message instead of serde's cryptic
+/// "invalid type: sequence, expected a string": multi-value attributes belong in a
+/// subsample table, which keeps column types stable and processing cheap on large
+/// tables.
+///
+fn modifier_value_to_string<E>(key: &str, value: Value) -> std::result::Result<String, E>
+where
+    E: serde::de::Error,
+{
+    match value {
+        Value::String(text) => Ok(text),
+        Value::Number(number) => Ok(number.to_string()),
+        Value::Bool(boolean) => Ok(boolean.to_string()),
+        Value::Array(_) => Err(E::custom(format!(
+            "sample modifier '{key}' cannot be a list; a modifier sets one value per sample. \
+             Put multi-value attributes in a subsample table instead."
+        ))),
+        Value::Object(_) => Err(E::custom(format!(
+            "sample modifier '{key}' cannot be a map; a modifier sets one value per sample."
+        ))),
+        Value::Null => Err(E::custom(format!("sample modifier '{key}' has no value."))),
+    }
+}
+
+///
+/// Deserialize a map of sample-modifier values (e.g. `append`/`then`), rejecting
+/// list values via [`modifier_value_to_string`].
+///
+fn deserialize_modifier_map<'de, D>(
+    deserializer: D,
+) -> std::result::Result<IndexMap<String, String>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    IndexMap::<String, Value>::deserialize(deserializer)?
+        .into_iter()
+        .map(|(key, value)| modifier_value_to_string(&key, value).map(|text| (key, text)))
+        .collect()
+}
+
+///
+/// Like [`deserialize_modifier_map`], for an optional field such as `append`.
+///
+fn deserialize_opt_modifier_map<'de, D>(
+    deserializer: D,
+) -> std::result::Result<Option<IndexMap<String, String>>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    Option::<IndexMap<String, Value>>::deserialize(deserializer)?
+        .map(|raw| {
+            raw.into_iter()
+                .map(|(key, value)| modifier_value_to_string(&key, value).map(|text| (key, text)))
+                .collect()
+        })
+        .transpose()
 }
 
 ///
@@ -110,7 +174,8 @@ pub enum SubsampleTableIndex {
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct SampleModifiers {
     pub remove: Option<Vec<String>>,
-    pub append: Option<IndexMap<String, Value>>,
+    #[serde(default, deserialize_with = "deserialize_opt_modifier_map")]
+    pub append: Option<IndexMap<String, String>>,
     pub duplicate: Option<IndexMap<String, String>>,
     pub imply: Option<Vec<ImplyRule>>,
     pub derive: Option<DeriveRule>,
@@ -123,8 +188,8 @@ pub struct SampleModifiers {
 pub struct ImplyRule {
     #[serde(rename = "if")]
     pub if_condition: HashMap<String, ImplyCondition>,
-    #[serde(rename = "then")]
-    pub then_action: IndexMap<String, Value>,
+    #[serde(rename = "then", deserialize_with = "deserialize_modifier_map")]
+    pub then_action: IndexMap<String, String>,
 }
 
 ///
@@ -133,9 +198,8 @@ pub struct ImplyRule {
 #[derive(Debug, Serialize, Deserialize, Clone)]
 #[serde(untagged)]
 pub enum ImplyCondition {
-    // tried in order, and `Value` accepts a list too
-    Multiple(Vec<Value>),
-    Single(Value),
+    Single(String),
+    Multiple(Vec<String>),
 }
 
 ///
@@ -273,15 +337,15 @@ impl ProjectConfig {
     ) -> Option<Value> {
         if let Some(raw) = &self.raw {
             let mut config = raw.clone();
-            config["name"] = Value::String(self.name.clone().unwrap_or_default());
-            config["description"] = Value::String(self.description.clone().unwrap_or_default());
-            config["pep_version"] = Value::String(self.pep_version.clone());
+            config[NAME_KEY] = Value::String(self.name.clone().unwrap_or_default());
+            config[DESCRIPTION_KEY] = Value::String(self.description.clone().unwrap_or_default());
+            config[PEP_VERSION_KEY] = Value::String(self.pep_version.clone());
 
             if let Some(val) = sample_table {
-                config["sample_table"] = Value::String(val.to_string());
+                config[SAMPLE_TABLE_KEY] = Value::String(val.to_string());
             }
             if let Some(val) = subsample_table {
-                config["subsample_table"] = serde_json::json!(val);
+                config[SUBSAMPLE_TABLE_KEY] = serde_json::json!(val);
             }
 
             return Some(config);
@@ -343,23 +407,25 @@ impl ProjectConfig {
         // mirror known structural keys into their typed fields so that
         // reprocessing honors edits made through this method
         match key {
-            "pep_version" => {
+            PEP_VERSION_KEY => {
                 if let Some(version) = serde_json::from_value::<Option<String>>(value.clone())? {
                     self.pep_version = version;
                 }
             }
-            "name" => self.name = serde_json::from_value(value.clone())?,
-            "description" => self.description = serde_json::from_value(value.clone())?,
-            "sample_table" => self.sample_table = serde_json::from_value(value.clone())?,
-            "subsample_table" => self.subsample_table = serde_json::from_value(value.clone())?,
-            "sample_table_index" => {
+            NAME_KEY => self.name = serde_json::from_value(value.clone())?,
+            DESCRIPTION_KEY => self.description = serde_json::from_value(value.clone())?,
+            SAMPLE_TABLE_KEY => self.sample_table = serde_json::from_value(value.clone())?,
+            SUBSAMPLE_TABLE_KEY => self.subsample_table = serde_json::from_value(value.clone())?,
+            SAMPLE_TABLE_INDEX_KEY => {
                 self.sample_table_index = serde_json::from_value(value.clone())?
             }
-            "subsample_table_index" => {
+            SUBSAMPLE_TABLE_INDEX_KEY => {
                 self.subsample_table_index = normalize_subsample_table_index(value.clone())?;
             }
-            "sample_modifiers" => self.sample_modifiers = serde_json::from_value(value.clone())?,
-            "project_modifiers" => self.project_modifiers = serde_json::from_value(value.clone())?,
+            SAMPLE_MODIFIERS_KEY => self.sample_modifiers = serde_json::from_value(value.clone())?,
+            PROJECT_MODIFIERS_KEY => {
+                self.project_modifiers = serde_json::from_value(value.clone())?
+            }
             _ => {}
         }
 
@@ -384,14 +450,14 @@ impl ProjectConfig {
             map.remove(key);
         }
         match key {
-            "name" => self.name = None,
-            "description" => self.description = None,
-            "sample_table" => self.sample_table = None,
-            "subsample_table" => self.subsample_table = None,
-            "sample_table_index" => self.sample_table_index = None,
-            "subsample_table_index" => self.subsample_table_index = None,
-            "sample_modifiers" => self.sample_modifiers = None,
-            "project_modifiers" => self.project_modifiers = None,
+            NAME_KEY => self.name = None,
+            DESCRIPTION_KEY => self.description = None,
+            SAMPLE_TABLE_KEY => self.sample_table = None,
+            SUBSAMPLE_TABLE_KEY => self.subsample_table = None,
+            SAMPLE_TABLE_INDEX_KEY => self.sample_table_index = None,
+            SUBSAMPLE_TABLE_INDEX_KEY => self.subsample_table_index = None,
+            SAMPLE_MODIFIERS_KEY => self.sample_modifiers = None,
+            PROJECT_MODIFIERS_KEY => self.project_modifiers = None,
             _ => {}
         }
     }
