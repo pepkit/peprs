@@ -12,7 +12,7 @@ CONFIG = """
 sample_table: samples.csv
 subsample_table: reads.csv
 sample_modifiers:
-  append: {tools: [bwa]}
+  append: {tools: bwa}
 project_modifiers:
   amend:
     other: {sample_table: other.csv}
