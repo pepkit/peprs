@@ -128,33 +128,6 @@ pub fn extract_template_columns(template: &str) -> Vec<String> {
         .collect()
 }
 
-/// Convert a config value, such as one under `append`, into a polars literal.
-pub fn json_to_lit(value: &Value) -> PolarsResult<Expr> {
-    fn to_any_value(value: &Value) -> PolarsResult<AnyValue<'static>> {
-        Ok(match value {
-            Value::Null => AnyValue::Null,
-            Value::Bool(b) => AnyValue::Boolean(*b),
-            Value::Number(n) => match n.as_i64() {
-                Some(i) => AnyValue::Int64(i),
-                None => AnyValue::Float64(n.as_f64().unwrap_or(f64::NAN)),
-            },
-            Value::String(s) => AnyValue::StringOwned(s.as_str().into()),
-            Value::Array(items) => {
-                let items = items
-                    .iter()
-                    .map(to_any_value)
-                    .collect::<PolarsResult<Vec<_>>>()?;
-                AnyValue::List(Series::from_any_values(PlSmallStr::EMPTY, &items, false)?)
-            }
-            Value::Object(_) => {
-                polars_bail!(InvalidOperation: "a nested map is not a valid sample value: {value}")
-            }
-        })
-    }
-    let value = to_any_value(value)?;
-    Ok(lit(Scalar::new(value.dtype(), value)))
-}
-
 /// Expand one path pattern the way Python's `glob.glob` does: sorted matches,
 /// or the pattern itself when nothing matches.
 pub fn expand_glob(pattern: &str) -> Vec<String> {
@@ -254,10 +227,13 @@ fn separator(path: &Path) -> u8 {
     }
 }
 
-/// Make the reader keep the `names` columns as text, so that sample `007` does not
-/// become `7`.
-fn as_text(names: &[String]) -> Option<SchemaRef> {
-    let fields = names
+/// Build a CSV dtype-overwrite schema forcing the `cols` columns to `String`, so
+/// that a sample named `007` does not become `7`. Returns `None` when `cols` is empty.
+pub fn string_index_schema(cols: &[String]) -> Option<SchemaRef> {
+    if cols.is_empty() {
+        return None;
+    }
+    let fields = cols
         .iter()
         .map(|name| Field::new(name.as_str().into(), DataType::String));
     Some(Arc::new(Schema::from_iter(fields)))
@@ -266,17 +242,9 @@ fn as_text(names: &[String]) -> Option<SchemaRef> {
 /// Read a local CSV or TSV file, keeping the `names` columns as text. With `typed`
 /// false, every cell is text and a blank cell is empty text rather than null.
 pub fn read_csv_file(path: &Path, typed: bool, names: &[String]) -> PolarsResult<DataFrame> {
-    read_csv(File::open(path)?, path, typed, names)
-}
-
-/// Read an open CSV or TSV table. `path` only says which of the two it is.
-fn read_csv(
-    source: impl MmapBytesReader,
-    path: &Path,
-    typed: bool,
-    names: &[String],
-) -> PolarsResult<DataFrame> {
-    CsvReadOptions::default()
+    LazyCsvReader::new(PlRefPath::new(path.to_str().unwrap()))
+        .with_separator(separator(path))
+        .with_dtype_overwrite(string_index_schema(names))
         .with_has_header(true)
         .with_infer_schema_length(infer_schema_length(typed))
         .with_schema_overwrite(as_text(names))
@@ -313,7 +281,20 @@ pub fn resolve_csv_to_dataframe(
             .read_to_vec()
             .map_err(|e| Error::config(format!("Failed to read response from '{url}': {e}")))?;
 
-        return Ok(read_csv(Cursor::new(bytes), path, typed, names)?);
+        let cursor = Cursor::new(bytes);
+        let df = CsvReadOptions::default()
+            .with_has_header(true)
+            .with_infer_schema_length(infer_schema_length(typed))
+            .with_schema_overwrite(string_index_schema(names))
+            .map_parse_options(|options| {
+                options
+                    .with_missing_is_null(typed)
+                    .with_separator(separator(path))
+            })
+            .into_reader_with_file_handle(cursor)
+            .finish()?;
+
+        return Ok(df);
     }
 
     #[cfg(not(feature = "native"))]

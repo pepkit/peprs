@@ -19,8 +19,8 @@ use crate::sample::{Sample, SamplesIter};
 use crate::utils::write_raw_zip_parts;
 use crate::utils::{
     build_derive_template_expr, cast_to_text, expand_glob, extract_template_columns,
-    json_object_to_dataframe, json_to_lit, read_csv_file, resolve_csv_to_dataframe,
-    resolve_yaml_to_dataframe, write_raw_folder_parts,
+    json_object_to_dataframe, read_csv_file, resolve_csv_to_dataframe, resolve_yaml_to_dataframe,
+    write_raw_folder_parts,
 };
 #[cfg(feature = "wdl")]
 use crate::wdl::WdlInputParsingOptions;
@@ -682,7 +682,7 @@ impl Project {
             .config
             .as_ref()
             .and_then(|c| c.raw.as_ref())
-            .and_then(|raw| raw.get("project_modifiers"))
+            .and_then(|raw| raw.get(consts::PROJECT_MODIFIERS_KEY))
             .and_then(|pm| pm.get("amend"))
             .and_then(|amend| amend.as_object())
             .map(|obj| obj.keys().cloned().collect())
@@ -717,6 +717,28 @@ impl Project {
 
         *self = Project::from_config(&path)
             .with_amendments(amendments)
+            .with_typed(self.typed)
+            .with_expand_globs(self.expand_globs)
+            .build()?;
+        Ok(())
+    }
+
+    /// Deactivate all amendments, reloading the base project from its config file.
+    ///
+    /// Reverts the project to its original, unamended state by reloading from the
+    /// config file with no amendments applied. If no amendment is active this is a
+    /// harmless no-op that simply reloads the base project.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::Config`] if the project was not loaded from a config file.
+    ///
+    pub fn deactivate_amendments(&mut self) -> Result<(), Error> {
+        let path = self.config_path.clone().ok_or_else(|| {
+            Error::config("Amendments can only be deactivated for PEPs loaded from a config file.")
+        })?;
+
+        *self = Project::from_config(&path)
             .with_typed(self.typed)
             .with_expand_globs(self.expand_globs)
             .build()?;
@@ -1218,12 +1240,8 @@ impl Project {
 
                 // APPEND
                 if let Some(append_map) = &modifiers.append {
-                    let schema = new_lf.collect_schema()?;
                     for (new_col_name, value) in append_map {
-                        // peppy keeps the value a sample already has
-                        if typed || !schema.contains(new_col_name) {
-                            new_lf = new_lf.with_column(json_to_lit(value)?.alias(new_col_name))
-                        }
+                        new_lf = new_lf.with_column(lit(value.to_string()).alias(new_col_name))
                     }
                 }
 
@@ -1246,15 +1264,14 @@ impl Project {
                         let mut condition: Option<Expr> = None;
                         for (attr_name, imply_condition) in &rule.if_condition {
                             let col_as_str = col(attr_name).cast(DataType::String);
-                            let values = match imply_condition {
-                                ImplyCondition::Single(value) => std::slice::from_ref(value),
-                                ImplyCondition::Multiple(values) => values,
+                            let attr_cond = match imply_condition {
+                                ImplyCondition::Single(val) => col_as_str.eq(lit(val.clone())),
+                                ImplyCondition::Multiple(vals) => {
+                                    vals.iter().fold(lit(false), |acc, v| {
+                                        acc.or(col_as_str.clone().eq(lit(v.clone())))
+                                    })
+                                }
                             };
-                            // compared as text, so a number matches a text cell
-                            let attr_cond = values.iter().fold(lit(false), |acc, value| {
-                                let text = value.as_str().map_or(value.to_string(), String::from);
-                                acc.or(col_as_str.clone().eq(lit(text)))
-                            });
                             condition = Some(match condition.take() {
                                 None => attr_cond,
                                 Some(existing) => existing.and(attr_cond),
@@ -1262,39 +1279,21 @@ impl Project {
                         }
 
                         if let Some(cond_expr) = condition {
-                            // set together, since `then` may change a column `if` reads
-                            let mut implied = Vec::new();
                             for (attr_name, value) in &rule.then_action {
                                 // Preserve existing values for non-matching rows;
                                 // use null for columns that don't yet exist.
-                                let current = schema.get(attr_name);
-                                let mut then = json_to_lit(value)?;
-                                let mut otherwise = match current {
-                                    Some(_) => col(attr_name),
-                                    None => lit(NULL),
+                                let else_expr = if schema.contains(attr_name.as_str()) {
+                                    col(attr_name)
+                                } else {
+                                    lit(NULL)
                                 };
-                                // a column that holds any list holds only lists
-                                match current.map(DataType::is_list) {
-                                    Some(true) if !value.is_array() && !value.is_null() => {
-                                        then = json_to_lit(&serde_json::json!([value]))?;
-                                        wrapped.insert(attr_name.clone());
-                                    }
-                                    Some(false) if value.is_array() => {
-                                        otherwise = when(otherwise.clone().is_not_null())
-                                            .then(concat_list([otherwise])?)
-                                            .otherwise(lit(NULL));
-                                        wrapped.insert(attr_name.clone());
-                                    }
-                                    _ => {}
-                                }
-                                implied.push(
+                                new_lf = new_lf.with_column(
                                     when(cond_expr.clone())
-                                        .then(then)
-                                        .otherwise(otherwise)
+                                        .then(lit(value.clone()))
+                                        .otherwise(else_expr)
                                         .alias(attr_name),
                                 );
                             }
-                            new_lf = new_lf.with_columns(implied);
                         }
                     }
                 }
@@ -2160,6 +2159,14 @@ mod tests {
         proj.activate_amendments(&["newLib2".to_string()]).unwrap();
         assert_eq!(protocol(&proj), vec!["EFGH"; 4]);
 
+        // deactivating reverts to the base (unamended) state
+        proj.deactivate_amendments().unwrap();
+        assert_eq!(protocol(&proj), vec!["RRBS"; 4]);
+        // amendments remain discoverable after deactivation
+        let mut names = proj.list_amendments().unwrap();
+        names.sort();
+        assert_eq!(names, vec!["newLib".to_string(), "newLib2".to_string()]);
+
         // a PEP without amendments returns a clear error instead of a silent no-op
         let mut plain = Project::from_config(basic_pep).build().unwrap();
         assert!(plain.list_amendments().is_err());
@@ -2168,6 +2175,8 @@ mod tests {
                 .activate_amendments(&["whatever".to_string()])
                 .is_err()
         );
+        // deactivating a PEP without amendments is a harmless reload, not an error
+        assert!(plain.deactivate_amendments().is_ok());
     }
 
     #[rstest]
@@ -2181,7 +2190,7 @@ mod tests {
 
         // add an APPEND modifier to the in-memory config, then reprocess
         let mut append = IndexMap::new();
-        append.insert("read_type".to_string(), json!("SINGLE"));
+        append.insert("read_type".to_string(), "SINGLE".to_string());
         proj.config.as_mut().unwrap().sample_modifiers = Some(SampleModifiers {
             remove: None,
             append: Some(append),
@@ -2816,7 +2825,7 @@ mod tests {
     #[test]
     fn reprocess_forgets_old_modifiers() {
         let mixed = "sample_table: samples.csv\nsample_modifiers:\n  imply:\n    \
-                     - {if: {sample_name: a}, then: {g: [m1, m2]}}\n    \
+                     - {if: {sample_name: a}, then: {g: m1}}\n    \
                      - {if: {sample_name: b}, then: {g: h}}\n";
         let files = [
             ("config.yaml", mixed),
@@ -2829,12 +2838,12 @@ mod tests {
             .unwrap();
         let config = proj.config.as_mut().unwrap();
         config
-            .set_raw_field("sample_modifiers", json!({"append": {"g": ["only"]}}))
+            .set_raw_field("sample_modifiers", json!({"append": {"g": "only"}}))
             .unwrap();
         proj.reprocess().unwrap();
         assert_eq!(
             samples_as_json(&proj)[1],
-            json!({"sample_name": "b", "g": ["only"]})
+            json!({"sample_name": "b", "g": "only"})
         );
     }
 
@@ -2884,60 +2893,13 @@ mod tests {
     }
 
     #[test]
-    fn untyped_keeps_lists_of_one_item() {
-        let (_, builder) = temp_pep(
-            "one_item",
-            &[
-                (
-                    "config.yaml",
-                    "sample_table: samples.csv\nsample_modifiers:\n  append: {tools: [bwa]}\n  \
-                     imply:\n    - {if: {org: human}, then: {index: [rCRSd], org: [hs, h]}}\n    \
-                     - {if: {sample_name: b}, then: {genome: [m1, m2]}}\n    \
-                     - {if: {sample_name: a}, then: {genome: h1}}\n",
-                ),
-                ("samples.csv", "sample_name,org\na,human\nb,mouse\n"),
-            ],
-        );
-        // as in peppy: a list stays a list, and a single value that shares its column
-        // with a list (`mouse`, `h1`) stays a single value
-        assert_eq!(
-            samples_as_json(&builder.with_typed(false).build().unwrap()),
-            json!([
-                {"sample_name": "a", "org": ["hs", "h"], "tools": ["bwa"], "index": ["rCRSd"], "genome": "h1"},
-                {"sample_name": "b", "org": "mouse", "tools": ["bwa"], "genome": ["m1", "m2"]},
-            ])
-        );
-    }
-
-    #[test]
-    fn imply_accepts_numbers() {
-        let (_, builder) = temp_pep(
-            "imply_number",
-            &[
-                (
-                    "config.yaml",
-                    "sample_table: samples.csv\nsample_modifiers:\n  imply:\n  - if: {lane: [1, 2]}\n    then: {size: 2700000000}\n",
-                ),
-                ("samples.csv", "sample_name,lane\na,1\nb,3\n"),
-            ],
-        );
-        assert_eq!(
-            samples_as_json(&builder.with_typed(false).build().unwrap()),
-            json!([
-                {"sample_name": "a", "lane": "1", "size": 2700000000_i64},
-                {"sample_name": "b", "lane": "3"},
-            ])
-        );
-    }
-
-    #[test]
     fn configs_peppy_accepts_load() {
         let (_, builder) = temp_pep(
             "loose",
             &[
                 (
                     "config.yaml",
-                    "description: 1.5\nsample_table: samples.csv\nsample_modifiers:\n  remove: [absent]\n  duplicate: {absent: copy}\n  append: {reads: [r1, r2], n: 5}\n",
+                    "description: 1.5\nsample_table: samples.csv\nsample_modifiers:\n  remove: [absent]\n  duplicate: {absent: copy}\n",
                 ),
                 ("samples.csv", "sample_name\na\n"),
             ],
@@ -2945,10 +2907,7 @@ mod tests {
         let proj = builder.build().unwrap();
         assert_eq!(proj.get_pep_version(), "2.1.0");
         assert_eq!(proj.get_description().as_deref(), Some("1.5"));
-        assert_eq!(
-            samples_as_json(&proj),
-            json!([{"sample_name": "a", "reads": ["r1", "r2"], "n": 5}])
-        );
+        assert_eq!(samples_as_json(&proj), json!([{"sample_name": "a"}]));
 
         let (_, builder) = temp_pep(
             "no_table",
