@@ -4,6 +4,7 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 ### Changed:
+- `append` and `imply` can set a list of values. If one attribute gets a list for some samples and a single value for others, the single value becomes a list of one, except with `typed=False`.
 - `append` and `imply` keep numbers and booleans as they are, so `n: 5` gives `5` and not `"5"`. `imply` also accepts them under `if`.
 - One wheel per platform now covers Python 3.11 and up. Wheels for PyPy, free-threaded Python and 32-bit Windows are gone, because polars has none for them.
 

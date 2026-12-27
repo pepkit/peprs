@@ -25,7 +25,7 @@ Some rows go away when the project is loaded with `typed=False`; those rows say 
 | 17 | Type guessing looks at 10,000 rows | – | text after row 10,000 in a numeric column fails the load. Matches peppy with `typed=False` | – |
 | 18 | TSV files | accepted (`.tsv`, `.txt`) | `ValueError` in 0.3.0, now `.tsv` works | – |
 | 19 | Remote config URL | works | fails (a CSV URL works) | – |
-| 20 | `append:` with a list value | works | not supported: raises an error. Modifier values stay single (string) values; put multi-value attributes in a subsample table, which keeps processing cheap on large tables | – |
+| 20 | `append:` with a list value | works | `ValueError` in 0.3.0 and 0.4.0, now works | – |
 | 21 | `sample_modifiers` without `sample_table` | loads | `ValueError` in 0.3.0, now works | – |
 | 22 | `config` type | plain `dict` | `Config` mapping; `config.get("name")` returns `''` | – |
 | 23 | `name` | taken from the folder name | `None` | – |

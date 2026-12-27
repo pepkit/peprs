@@ -1289,15 +1289,30 @@ impl Project {
                             for (attr_name, value) in &rule.then_action {
                                 // Preserve existing values for non-matching rows;
                                 // use null for columns that don't yet exist.
-                                let else_expr = if schema.contains(attr_name.as_str()) {
-                                    col(attr_name)
-                                } else {
-                                    lit(NULL)
+                                let current = schema.get(attr_name);
+                                let mut then = json_to_lit(value)?;
+                                let mut otherwise = match current {
+                                    Some(_) => col(attr_name),
+                                    None => lit(NULL),
                                 };
+                                // a column that holds any list holds only lists
+                                match current.map(DataType::is_list) {
+                                    Some(true) if !value.is_array() => {
+                                        then = json_to_lit(&serde_json::json!([value]))?;
+                                        wrapped.insert(attr_name.clone());
+                                    }
+                                    Some(false) if value.is_array() => {
+                                        otherwise = when(otherwise.clone().is_not_null())
+                                            .then(concat_list([otherwise])?)
+                                            .otherwise(lit(NULL));
+                                        wrapped.insert(attr_name.clone());
+                                    }
+                                    _ => {}
+                                }
                                 implied.push(
                                     when(cond_expr.clone())
-                                        .then(json_to_lit(value)?)
-                                        .otherwise(else_expr)
+                                        .then(then)
+                                        .otherwise(otherwise)
                                         .alias(attr_name),
                                 );
                             }
@@ -2936,6 +2951,32 @@ mod tests {
         };
         assert_eq!(org(false), "mouse");
         assert_eq!(org(true), "human");
+    }
+
+    #[test]
+    fn modifiers_can_set_lists() {
+        let files = [
+            (
+                "config.yaml",
+                "sample_table: samples.csv\nsample_modifiers:\n  append: {tools: [bwa]}\n  imply:\n  - {if: {sample_name: b}, then: {genome: [m1, m2]}}\n  - {if: {sample_name: a}, then: {genome: h1}}\n",
+            ),
+            ("samples.csv", "sample_name\na\nb\n"),
+        ];
+        let samples = |typed| {
+            let (_, builder) = temp_pep("modifier_lists", &files);
+            samples_as_json(&builder.with_typed(typed).build().unwrap())
+        };
+        // `h1` shares its column with a list, so it becomes a list of one
+        assert_eq!(
+            samples(true),
+            json!([
+                {"sample_name": "a", "tools": ["bwa"], "genome": ["h1"]},
+                {"sample_name": "b", "tools": ["bwa"], "genome": ["m1", "m2"]},
+            ])
+        );
+        // peppy keeps it a single value
+        assert_eq!(samples(false)[0]["genome"], "h1");
+        assert_eq!(samples(false)[0]["tools"], json!(["bwa"]));
     }
 
     #[test]
