@@ -19,8 +19,8 @@ use crate::sample::{Sample, SamplesIter};
 use crate::utils::write_raw_zip_parts;
 use crate::utils::{
     build_derive_template_expr, cast_to_text, expand_glob, extract_template_columns,
-    json_object_to_dataframe, read_csv_file, resolve_csv_to_dataframe, resolve_yaml_to_dataframe,
-    write_raw_folder_parts,
+    json_object_to_dataframe, json_to_lit, read_csv_file, resolve_csv_to_dataframe,
+    resolve_yaml_to_dataframe, write_raw_folder_parts,
 };
 #[cfg(feature = "wdl")]
 use crate::wdl::WdlInputParsingOptions;
@@ -1240,8 +1240,12 @@ impl Project {
 
                 // APPEND
                 if let Some(append_map) = &modifiers.append {
+                    let schema = new_lf.collect_schema()?;
                     for (new_col_name, value) in append_map {
-                        new_lf = new_lf.with_column(lit(value.to_string()).alias(new_col_name))
+                        // peppy keeps the value a sample already has
+                        if typed || !schema.contains(new_col_name) {
+                            new_lf = new_lf.with_column(json_to_lit(value)?.alias(new_col_name))
+                        }
                     }
                 }
 
@@ -1264,14 +1268,15 @@ impl Project {
                         let mut condition: Option<Expr> = None;
                         for (attr_name, imply_condition) in &rule.if_condition {
                             let col_as_str = col(attr_name).cast(DataType::String);
-                            let attr_cond = match imply_condition {
-                                ImplyCondition::Single(val) => col_as_str.eq(lit(val.clone())),
-                                ImplyCondition::Multiple(vals) => {
-                                    vals.iter().fold(lit(false), |acc, v| {
-                                        acc.or(col_as_str.clone().eq(lit(v.clone())))
-                                    })
-                                }
+                            let values = match imply_condition {
+                                ImplyCondition::Single(value) => std::slice::from_ref(value),
+                                ImplyCondition::Multiple(values) => values,
                             };
+                            // compared as text, so a number matches a text cell
+                            let attr_cond = values.iter().fold(lit(false), |acc, value| {
+                                let text = value.as_str().map_or(value.to_string(), String::from);
+                                acc.or(col_as_str.clone().eq(lit(text)))
+                            });
                             condition = Some(match condition.take() {
                                 None => attr_cond,
                                 Some(existing) => existing.and(attr_cond),
@@ -1279,6 +1284,8 @@ impl Project {
                         }
 
                         if let Some(cond_expr) = condition {
+                            // set together, since `then` may change a column `if` reads
+                            let mut implied = Vec::new();
                             for (attr_name, value) in &rule.then_action {
                                 // Preserve existing values for non-matching rows;
                                 // use null for columns that don't yet exist.
@@ -1287,13 +1294,14 @@ impl Project {
                                 } else {
                                     lit(NULL)
                                 };
-                                new_lf = new_lf.with_column(
+                                implied.push(
                                     when(cond_expr.clone())
-                                        .then(lit(value.clone()))
+                                        .then(json_to_lit(value)?)
                                         .otherwise(else_expr)
                                         .alias(attr_name),
                                 );
                             }
+                            new_lf = new_lf.with_columns(implied);
                         }
                     }
                 }
@@ -2190,7 +2198,7 @@ mod tests {
 
         // add an APPEND modifier to the in-memory config, then reprocess
         let mut append = IndexMap::new();
-        append.insert("read_type".to_string(), "SINGLE".to_string());
+        append.insert("read_type".to_string(), json!("SINGLE"));
         proj.config.as_mut().unwrap().sample_modifiers = Some(SampleModifiers {
             remove: None,
             append: Some(append),
@@ -2890,6 +2898,63 @@ mod tests {
             samples_as_json(&table.build().unwrap()),
             json!([{"sample_name": "007", "note": "a,b"}])
         );
+    }
+
+    #[test]
+    fn imply_can_change_the_column_it_tests() {
+        let (_, builder) = temp_pep(
+            "imply_self",
+            &[
+                (
+                    "config.yaml",
+                    "sample_table: samples.csv\nsample_modifiers:\n  imply:\n  - if: {org: human}\n    then: {org: hs, genome: hg38}\n",
+                ),
+                ("samples.csv", "sample_name,org\na,human\nb,mouse\n"),
+            ],
+        );
+        assert_eq!(
+            samples_as_json(&builder.build().unwrap()),
+            json!([
+                {"sample_name": "a", "org": "hs", "genome": "hg38"},
+                {"sample_name": "b", "org": "mouse", "genome": null},
+            ])
+        );
+    }
+
+    #[test]
+    fn untyped_append_keeps_existing_values() {
+        let files = [
+            (
+                "config.yaml",
+                "sample_table: samples.csv\nsample_modifiers:\n  append: {org: human}\n",
+            ),
+            ("samples.csv", "sample_name,org\na,mouse\n"),
+        ];
+        let org = |typed| {
+            let (_, builder) = temp_pep("append_existing", &files);
+            samples_as_json(&builder.with_typed(typed).build().unwrap())[0]["org"].clone()
+        };
+        assert_eq!(org(false), "mouse");
+        assert_eq!(org(true), "human");
+    }
+
+    #[test]
+    fn modifiers_keep_numbers_and_booleans() {
+        let files = [
+            (
+                "config.yaml",
+                "sample_table: samples.csv\nsample_modifiers:\n  append: {n: 5, paired: true}\n  imply:\n  - if: {lane: [1, 2]}\n    then: {size: 2700000000}\n",
+            ),
+            ("samples.csv", "sample_name,lane\na,1\nb,3\n"),
+        ];
+        for typed in [true, false] {
+            let (_, builder) = temp_pep("modifier_types", &files);
+            let samples = samples_as_json(&builder.with_typed(typed).build().unwrap());
+            assert_eq!(samples[0]["n"], 5);
+            assert_eq!(samples[0]["paired"], true);
+            assert_eq!(samples[0]["size"], 2700000000_i64);
+            assert!(samples[1].get("size").is_none_or(|size| size.is_null()));
+        }
     }
 
     #[test]
