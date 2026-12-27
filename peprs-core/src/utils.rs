@@ -130,18 +130,29 @@ pub fn extract_template_columns(template: &str) -> Vec<String> {
 
 /// Convert a config value, such as one under `append`, into a polars literal.
 pub fn json_to_lit(value: &Value) -> PolarsResult<Expr> {
-    Ok(match value {
-        Value::Null => lit(NULL),
-        Value::Bool(b) => lit(*b),
-        Value::Number(n) => match n.as_i64() {
-            Some(i) => lit(i),
-            None => lit(n.as_f64().unwrap_or(f64::NAN)),
-        },
-        Value::String(s) => lit(s.as_str()),
-        Value::Array(_) | Value::Object(_) => {
-            polars_bail!(InvalidOperation: "not a single value: {value}")
-        }
-    })
+    fn to_any_value(value: &Value) -> PolarsResult<AnyValue<'static>> {
+        Ok(match value {
+            Value::Null => AnyValue::Null,
+            Value::Bool(b) => AnyValue::Boolean(*b),
+            Value::Number(n) => match n.as_i64() {
+                Some(i) => AnyValue::Int64(i),
+                None => AnyValue::Float64(n.as_f64().unwrap_or(f64::NAN)),
+            },
+            Value::String(s) => AnyValue::StringOwned(s.as_str().into()),
+            Value::Array(items) => {
+                let items = items
+                    .iter()
+                    .map(to_any_value)
+                    .collect::<PolarsResult<Vec<_>>>()?;
+                AnyValue::List(Series::from_any_values(PlSmallStr::EMPTY, &items, false)?)
+            }
+            Value::Object(_) => {
+                polars_bail!(InvalidOperation: "a map is not a valid sample value: {value}")
+            }
+        })
+    }
+    let value = to_any_value(value)?;
+    Ok(lit(Scalar::new(value.dtype(), value)))
 }
 
 /// Expand one path pattern the way Python's `glob.glob` does: sorted matches,

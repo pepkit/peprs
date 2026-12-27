@@ -68,9 +68,8 @@ where
 }
 
 ///
-/// Check the value a sample modifier sets. A string, number or boolean is fine. A
-/// list (or map) is rejected with a clear message: multi-value attributes belong in a
-/// subsample table, which keeps column types stable.
+/// Check the value a sample modifier sets: a string, number or boolean, or a list of
+/// those. A list gives a sample several values, as a subsample table does.
 ///
 fn check_modifier_value<E>(key: &str, value: &Value) -> std::result::Result<(), E>
 where
@@ -78,12 +77,17 @@ where
 {
     match value {
         Value::String(_) | Value::Number(_) | Value::Bool(_) => Ok(()),
-        Value::Array(_) => Err(E::custom(format!(
-            "sample modifier '{key}' cannot be a list; a modifier sets one value per sample. \
-             Put multi-value attributes in a subsample table instead."
-        ))),
+        Value::Array(items) => match items
+            .iter()
+            .any(|item| matches!(item, Value::Array(_) | Value::Object(_) | Value::Null))
+        {
+            true => Err(E::custom(format!(
+                "sample modifier '{key}' can only list strings, numbers or booleans."
+            ))),
+            false => Ok(()),
+        },
         Value::Object(_) => Err(E::custom(format!(
-            "sample modifier '{key}' cannot be a map; a modifier sets one value per sample."
+            "sample modifier '{key}' cannot be a map; use one value or a list of values."
         ))),
         Value::Null => Err(E::custom(format!("sample modifier '{key}' has no value."))),
     }
