@@ -143,7 +143,7 @@ await init();
 
 ### From source
 
-Building needs the Rust toolchain and [wasm-pack](https://rustwasm.github.io/wasm-pack/):
+Building needs the Rust toolchain and [wasm-pack](https://wasm-bindgen.github.io/wasm-pack/):
 
 ```bash
 git clone https://github.com/pepkit/peprs.git

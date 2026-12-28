@@ -68,21 +68,16 @@ where
 }
 
 ///
-/// A sample modifier sets a single value per sample, so its value must be a scalar.
-/// A string is used as-is; a number or boolean is accepted and stored as text. A
-/// list (or map) is rejected with a clear message instead of serde's cryptic
-/// "invalid type: sequence, expected a string": multi-value attributes belong in a
-/// subsample table, which keeps column types stable and processing cheap on large
-/// tables.
+/// Check the value a sample modifier sets. A string, number or boolean is fine. A
+/// list (or map) is rejected with a clear message: multi-value attributes belong in a
+/// subsample table, which keeps column types stable.
 ///
-fn modifier_value_to_string<E>(key: &str, value: Value) -> std::result::Result<String, E>
+fn check_modifier_value<E>(key: &str, value: &Value) -> std::result::Result<(), E>
 where
     E: serde::de::Error,
 {
     match value {
-        Value::String(text) => Ok(text),
-        Value::Number(number) => Ok(number.to_string()),
-        Value::Bool(boolean) => Ok(boolean.to_string()),
+        Value::String(_) | Value::Number(_) | Value::Bool(_) => Ok(()),
         Value::Array(_) => Err(E::custom(format!(
             "sample modifier '{key}' cannot be a list; a modifier sets one value per sample. \
              Put multi-value attributes in a subsample table instead."
@@ -95,19 +90,20 @@ where
 }
 
 ///
-/// Deserialize a map of sample-modifier values (e.g. `append`/`then`), rejecting
-/// list values via [`modifier_value_to_string`].
+/// Deserialize a map of sample-modifier values (e.g. `append`/`then`), checking each
+/// with [`check_modifier_value`].
 ///
 fn deserialize_modifier_map<'de, D>(
     deserializer: D,
-) -> std::result::Result<IndexMap<String, String>, D::Error>
+) -> std::result::Result<IndexMap<String, Value>, D::Error>
 where
     D: Deserializer<'de>,
 {
-    IndexMap::<String, Value>::deserialize(deserializer)?
-        .into_iter()
-        .map(|(key, value)| modifier_value_to_string(&key, value).map(|text| (key, text)))
-        .collect()
+    let map = IndexMap::<String, Value>::deserialize(deserializer)?;
+    for (key, value) in &map {
+        check_modifier_value(key, value)?;
+    }
+    Ok(map)
 }
 
 ///
@@ -115,17 +111,15 @@ where
 ///
 fn deserialize_opt_modifier_map<'de, D>(
     deserializer: D,
-) -> std::result::Result<Option<IndexMap<String, String>>, D::Error>
+) -> std::result::Result<Option<IndexMap<String, Value>>, D::Error>
 where
     D: Deserializer<'de>,
 {
-    Option::<IndexMap<String, Value>>::deserialize(deserializer)?
-        .map(|raw| {
-            raw.into_iter()
-                .map(|(key, value)| modifier_value_to_string(&key, value).map(|text| (key, text)))
-                .collect()
-        })
-        .transpose()
+    let map = Option::<IndexMap<String, Value>>::deserialize(deserializer)?;
+    for (key, value) in map.iter().flatten() {
+        check_modifier_value(key, value)?;
+    }
+    Ok(map)
 }
 
 ///
@@ -175,7 +169,7 @@ pub enum SubsampleTableIndex {
 pub struct SampleModifiers {
     pub remove: Option<Vec<String>>,
     #[serde(default, deserialize_with = "deserialize_opt_modifier_map")]
-    pub append: Option<IndexMap<String, String>>,
+    pub append: Option<IndexMap<String, Value>>,
     pub duplicate: Option<IndexMap<String, String>>,
     pub imply: Option<Vec<ImplyRule>>,
     pub derive: Option<DeriveRule>,
@@ -189,7 +183,7 @@ pub struct ImplyRule {
     #[serde(rename = "if")]
     pub if_condition: HashMap<String, ImplyCondition>,
     #[serde(rename = "then", deserialize_with = "deserialize_modifier_map")]
-    pub then_action: IndexMap<String, String>,
+    pub then_action: IndexMap<String, Value>,
 }
 
 ///
@@ -198,8 +192,9 @@ pub struct ImplyRule {
 #[derive(Debug, Serialize, Deserialize, Clone)]
 #[serde(untagged)]
 pub enum ImplyCondition {
-    Single(String),
-    Multiple(Vec<String>),
+    // tried in order, and `Value` accepts a list too
+    Multiple(Vec<Value>),
+    Single(Value),
 }
 
 ///
