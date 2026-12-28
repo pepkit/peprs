@@ -26,3 +26,6 @@ target
 /target
 
 *bench_peps
+
+# Generated benchmark PEPs (large; produced by bench/generate_peps.py)
+bench/peps/
